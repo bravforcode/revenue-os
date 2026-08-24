@@ -1,0 +1,19 @@
+# Revenue OS Standalone - C:\revenue_os
+fastapi>=0.110
+uvicorn[standard]>=0.29
+sqlalchemy[asyncio]>=2.0
+asyncpg>=0.29
+alembic>=1.13
+celery[redis]>=5.3
+redis>=5.0
+pydantic>=2.6
+pydantic-settings>=2.1
+httpx>=0.25.2
+tenacity==8.2.3
+prometheus-client==0.20.0
+anthropic>=0.25
+resend>=0.7
+structlog>=24.1
+python-dotenv>=1.0
+pytest>=8.0
+pytest-asyncio>=0.23

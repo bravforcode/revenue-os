@@ -1,0 +1,18 @@
+{
+  "tasks": {
+    "task-1787602213980-vqom71": {
+      "taskId": "task-1787602213980-vqom71",
+      "type": "implementation",
+      "description": "session opencode-session-c8e4fe09 started",
+      "priority": "normal",
+      "status": "pending",
+      "progress": 0,
+      "assignedTo": [],
+      "tags": [],
+      "createdAt": "2026-08-24T20:10:13.980Z",
+      "startedAt": null,
+      "completedAt": null
+    }
+  },
+  "version": "3.0.0"
+}

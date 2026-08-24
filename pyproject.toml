@@ -1,0 +1,54 @@
+[project]
+name = "revenue-os"
+version = "10.0.0"
+description = "Revenue OS standalone — e-commerce ops automation (snapshot of graxia/packages/revenue_os)"
+readme = "README_STANDALONE.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.29",
+    "sqlalchemy[asyncio]>=2.0",
+    "asyncpg>=0.29",
+    "alembic>=1.13",
+    "celery[redis]>=5.3",
+    "redis>=5.0",
+    "pydantic>=2.6",
+    "pydantic-settings>=2.1",
+    "httpx>=0.25.2",
+    "tenacity==8.2.3",
+    "prometheus-client==0.20.0",
+    "anthropic>=0.25",
+    "resend>=0.7",
+    "structlog>=24.1",
+    "python-dotenv>=1.0",
+    "email-validator>=2.0",
+    "stripe>=8.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+    "httpx>=0.25.2",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["graxia", "ads", "affiliate", "agents", "api", "approvals", "celery", "channels", "core", "finance", "growth", "pricing", "schemas_pkg", "services", "simulation", "testing"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
