@@ -34,7 +34,7 @@ async def test_channel_health_incident_recovered_by_poll(db_session: AsyncSessio
         return {"fetched": 0, "imported": 0, "reconcile": {"updated": 0, "skipped": 0}}
 
     monkeypatch.setattr(
-        "graxia.packages.revenue_os.agents.auto_remediation._poll_channel", _fake_poll)
+        "revenue_os.agents.auto_remediation._poll_channel", _fake_poll)
     result = await auto_remediation_with_db(db_session)
     assert result["recovered"] == 1 and result["failed"] == 0
     assert calls["n"] == 1
@@ -51,7 +51,7 @@ async def test_failing_poll_keeps_incident_open(db_session: AsyncSession, monkey
         return {"skipped": True, "reason": "error: boom"}
 
     monkeypatch.setattr(
-        "graxia.packages.revenue_os.agents.auto_remediation._poll_channel", _fake_poll)
+        "revenue_os.agents.auto_remediation._poll_channel", _fake_poll)
     result = await auto_remediation_with_db(db_session)
     assert result["recovered"] == 0 and result["failed"] == 1
     await db_session.refresh(incident)

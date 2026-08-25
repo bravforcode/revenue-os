@@ -27,7 +27,7 @@ async def test_agent_polls_channel_in_full_mode(db_session: AsyncSession, monkey
         return {"fetched": 2, "imported": 1, "reconcile": {"updated": 0, "skipped": 0}}
 
     monkeypatch.setattr(
-        "graxia.packages.revenue_os.agents.channel_ops.poll_channel", _fake_poll)
+        "revenue_os.agents.channel_ops.poll_channel", _fake_poll)
     result = await ChannelOpsAgent.run_cycle(db_session, ChannelType.AMAZON)
     assert result["skipped"] is False
     assert seen["channel"] == ChannelType.AMAZON

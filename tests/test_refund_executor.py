@@ -35,7 +35,7 @@ async def test_stripe_refund_calls_api_and_marks_processed(db_session: AsyncSess
             assert kwargs["amount"] == 500_00
             return type("R", (), {"id": "re_fake_1"})()
 
-    monkeypatch.setattr("graxia.packages.revenue_os.services.refund_executor.stripe_refunds", FakeStripeRefunds)
+    monkeypatch.setattr("revenue_os.services.refund_executor.stripe_refunds", FakeStripeRefunds)
     result = await RefundExecutor.process_pending_refunds(db_session)
     assert result["processed"] == 1
     await db_session.refresh(refund)
@@ -66,7 +66,7 @@ async def test_failed_refund_marked_failed(db_session: AsyncSession, sample_prod
         def create(**kwargs):
             raise Exception("card declined")
 
-    monkeypatch.setattr("graxia.packages.revenue_os.services.refund_executor.stripe_refunds", Boom)
+    monkeypatch.setattr("revenue_os.services.refund_executor.stripe_refunds", Boom)
     result = await RefundExecutor.process_pending_refunds(db_session)
     assert result["failed"] == 1
     await db_session.refresh(refund)

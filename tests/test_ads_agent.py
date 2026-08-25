@@ -22,7 +22,7 @@ async def test_ads_job_cuts_budget_for_low_roas_within_policy(db_session: AsyncS
         async def set_budget(self, campaign_id, daily_budget_cents):
             calls.append((campaign_id, daily_budget_cents))
 
-    monkeypatch.setattr("graxia.packages.revenue_os.agents.commerce_ops.ads_client", FakeClient())
+    monkeypatch.setattr("revenue_os.agents.commerce_ops.ads_client", FakeClient())
     actions, denials, proposals = await CommerceOpsAgent._ads_optimization(db_session, shadow=False)
     assert any("ad_budget" in a for a in actions)
     assert len(calls) == 1
@@ -45,7 +45,7 @@ async def test_ads_job_shadow_proposes_without_calling_api(db_session: AsyncSess
         async def set_budget(self, campaign_id, daily_budget_cents):
             called["n"] += 1
 
-    monkeypatch.setattr("graxia.packages.revenue_os.agents.commerce_ops.ads_client", FakeClient())
+    monkeypatch.setattr("revenue_os.agents.commerce_ops.ads_client", FakeClient())
     actions, denials, proposals = await CommerceOpsAgent._ads_optimization(db_session, shadow=True)
     assert actions == []
     assert any("ad_budget" in p for p in proposals)
@@ -67,7 +67,7 @@ async def test_ads_job_pauses_roas_below_one(db_session: AsyncSession, monkeypat
         async def set_status(self, campaign_id, active):
             calls.append(("pause", campaign_id, active))
 
-    monkeypatch.setattr("graxia.packages.revenue_os.agents.commerce_ops.ads_client", FakeClient())
+    monkeypatch.setattr("revenue_os.agents.commerce_ops.ads_client", FakeClient())
     actions, denials, proposals = await CommerceOpsAgent._ads_optimization(db_session, shadow=False)
     assert any("campaign_pause" in a for a in actions)
     assert calls and calls[0][2] is False
