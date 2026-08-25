@@ -13,8 +13,10 @@ try:
     from graxia.packages.revenue_os.api.products import router as products_router  # type: ignore
     from graxia.packages.revenue_os.api.customers import router as customers_router  # type: ignore
     from graxia.packages.revenue_os.api.analytics import router as analytics_router  # type: ignore
+    from .routers.checkout import router as checkout_router
 except ImportError:
     orders_router = webhooks_router = products_router = customers_router = analytics_router = None  # type: ignore
+    checkout_router = None  # type: ignore
 
 
 def create_app():
@@ -31,11 +33,7 @@ def create_app():
         app.include_router(customers_router, prefix="/api/customers", tags=["customers"])
     if analytics_router:
         app.include_router(analytics_router, prefix="/api/analytics", tags=["analytics"])
-
-    # Shim route expected by bridge test: POST /api/checkout/stripe-webhook
-    # If no real checkout router, provide dummy
-    @app.post("/api/checkout/stripe-webhook")
-    async def _shim_stripe_webhook():
-        return {"status": "ok", "shim": True}
+    if checkout_router:
+        app.include_router(checkout_router, prefix="/api/checkout", tags=["checkout"])
 
     return app

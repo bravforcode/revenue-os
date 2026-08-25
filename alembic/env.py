@@ -1,6 +1,7 @@
 """Alembic env for Revenue OS standalone — async compatible."""
 
 import asyncio
+import importlib
 import os
 import sys
 from pathlib import Path
@@ -19,10 +20,12 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# Import Base metadata from shim
+# Import Base metadata from shim.
+# NOTE: bare `import models` cannot work standalone (models.py uses relative
+# imports), so resolve through the identity-pinned shim namespace instead.
 try:
     from graxia.database import Base
-    import models  # noqa: F401 — ensure tables registered
+    importlib.import_module("graxia.packages.revenue_os.models")  # register tables
 
     target_metadata = Base.metadata
 except ImportError:
