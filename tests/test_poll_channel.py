@@ -4,14 +4,14 @@ import importlib
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..celery.tasks.marketplace_poll import poll_channel
+from ..worker.tasks.marketplace_poll import poll_channel
 from ..enums import ChannelType
 from ..models import ChannelConnection
 
 # tasks/__init__ rebinds the submodule name to the function, so reach the
 # real module through sys.modules:
 MP_MOD = importlib.import_module(
-    "graxia.packages.revenue_os.celery.tasks.marketplace_poll")
+    "graxia.packages.revenue_os.worker.tasks.marketplace_poll")
 
 
 @pytest.mark.asyncio

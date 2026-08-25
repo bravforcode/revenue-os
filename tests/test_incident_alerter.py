@@ -3,8 +3,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import importlib
-from ..celery.tasks.incident_alerter import alerter_sweep
-_alerter_mod = importlib.import_module("graxia.packages.revenue_os.celery.tasks.incident_alerter")
+from ..worker.tasks.incident_alerter import alerter_sweep
+_alerter_mod = importlib.import_module("graxia.packages.revenue_os.worker.tasks.incident_alerter")
 from ..enums import IncidentSeverity
 from ..models import IncidentEvent
 

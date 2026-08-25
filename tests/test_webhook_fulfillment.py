@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..celery.tasks.digital_fulfillment import sweep_pending_fulfillments, digital_fulfillment_with_db
+from ..worker.tasks.digital_fulfillment import sweep_pending_fulfillments, digital_fulfillment_with_db
 from ..enums import DeliveryStatus, OrderStatus, ProductStatus
 from ..models import AutomationLock, Customer, DeliveryEvent, Order, Product
 from ..services.fulfillment_service import FulfillmentService

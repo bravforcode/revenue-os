@@ -24,7 +24,7 @@ LOCK_NAME = "auto_remediation"
 async def _poll_channel(db: AsyncSession, channel: ChannelType, since=None) -> dict:
     """Indirection so tests can monkeypatch the poll (local import keeps the
     celery->channels graph out of this module's import time)."""
-    from ..celery.tasks.marketplace_poll import poll_channel
+    from ..worker.tasks.marketplace_poll import poll_channel
     return await poll_channel(db, channel, since=since)
 
 

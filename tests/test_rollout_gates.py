@@ -4,8 +4,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import importlib
-from ..celery.tasks.rollout_gate_checker import RolloutGateChecker
-_gate_mod = importlib.import_module("graxia.packages.revenue_os.celery.tasks.rollout_gate_checker")
+from ..worker.tasks.rollout_gate_checker import RolloutGateChecker
+_gate_mod = importlib.import_module("graxia.packages.revenue_os.worker.tasks.rollout_gate_checker")
 from ..core.policy_engine import PolicyEngine
 from ..enums import AutonomyMode, IncidentSeverity
 from ..models import AuditLog, IncidentEvent

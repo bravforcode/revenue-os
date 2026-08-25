@@ -7,6 +7,9 @@ from celery.schedules import crontab
 from kombu import Queue
 import structlog
 
+import importlib
+import inspect
+
 logger = structlog.get_logger()
 
 
@@ -58,162 +61,203 @@ def create_revenue_os_celery_app(settings) -> Celery:
         ),
         "task_default_queue": "default",
 
+        # Task modules the worker must import so tasks register under revenue_os.worker.tasks.*
+        # (must match beat_schedule task strings exactly — no explicit name= is used)
+        "include": [
+            "revenue_os.worker.tasks.hourly_monitor",
+            "revenue_os.worker.tasks.daily_revenue_ops",
+            "revenue_os.worker.tasks.weekly_review",
+            "revenue_os.worker.tasks.send_pending_emails",
+            "revenue_os.worker.tasks.campaign_engine",
+            "revenue_os.worker.tasks.process_outbox",
+            "revenue_os.worker.tasks.agent_consumers",
+            "revenue_os.worker.tasks.digital_fulfillment",
+            "revenue_os.worker.tasks.process_refunds",
+            "revenue_os.worker.tasks.commerce_ops",
+            "revenue_os.worker.tasks.incident_alerter",
+            "revenue_os.worker.tasks.rollout_gate_checker",
+            "revenue_os.worker.tasks.shopify_sync",
+            "revenue_os.worker.tasks.supplier_poll",
+            "revenue_os.worker.tasks.ads_sync",
+            "revenue_os.worker.tasks.backtest_runner",
+            "revenue_os.worker.tasks.marketplace_poll",
+            "revenue_os.worker.tasks.inventory_sync",
+            "revenue_os.worker.tasks.fx_refresh",
+            "revenue_os.worker.tasks.affiliate_review",
+            "revenue_os.worker.tasks.payout_recon",
+            "revenue_os.worker.tasks.repricing",
+            "revenue_os.worker.tasks.channel_health",
+            "revenue_os.worker.tasks.delivery_sla",
+            "revenue_os.worker.tasks.growth_digest",
+        ],
+
         # Beat Schedule (24/7 Automation)
         "beat_schedule": {
             # Hourly monitoring - checks system health
             "hourly-monitor": {
-                "task": "graxia.packages.revenue_os.celery.tasks.hourly_monitor",
+                "task": "revenue_os.worker.tasks.hourly_monitor",
                 "schedule": crontab(minute=0),  # Every hour at :00
                 "options": {"queue": "critical"},
             },
 
             # Daily revenue operations - main automation
             "daily-revenue-ops": {
-                "task": "graxia.packages.revenue_os.celery.tasks.daily_revenue_ops",
+                "task": "revenue_os.worker.tasks.daily_revenue_ops",
                 "schedule": crontab(hour=6, minute=0),  # 06:00 UTC daily
                 "options": {"queue": "default"},
             },
 
             # Weekly review - strategy analysis
             "weekly-review": {
-                "task": "graxia.packages.revenue_os.celery.tasks.weekly_review",
+                "task": "revenue_os.worker.tasks.weekly_review",
                 "schedule": crontab(day_of_week=1, hour=7, minute=0),  # Monday 07:00 UTC
                 "options": {"queue": "reporting"},
             },
 
             # Send pending emails - high frequency
             "send-pending-emails": {
-                "task": "graxia.packages.revenue_os.celery.tasks.send_pending_emails",
+                "task": "revenue_os.worker.tasks.send_pending_emails",
                 "schedule": crontab(minute="*/5"),  # Every 5 minutes
                 "options": {"queue": "email"},
             },
 
             # Campaign engine - budget & incident monitoring
             "campaign-engine": {
-                "task": "graxia.packages.revenue_os.celery.tasks.campaign_engine",
+                "task": "revenue_os.worker.tasks.campaign_engine",
                 "schedule": crontab(minute="*/15"),  # Every 15 minutes
                 "options": {"queue": "default"},
             },
 
             # Process outbox - publish events to Redis Streams
             "process-outbox": {
-                "task": "graxia.packages.revenue_os.celery.tasks.process_outbox",
+                "task": "revenue_os.worker.tasks.process_outbox",
                 "schedule": 60.0,  # Every 60 seconds
                 "options": {"queue": "critical"},
             },
 
             # Agent consumers - consume Redis Stream events
             "agent-consumers": {
-                "task": "graxia.packages.revenue_os.celery.tasks.agent_consumers",
+                "task": "revenue_os.worker.tasks.agent_consumers",
                 "schedule": 30.0,  # Every 30 seconds
                 "options": {"queue": "critical"},
             },
 
             # Digital fulfillment - sweep PAID orders missing delivery (locked)
             "digital-fulfillment": {
-                "task": "graxia.packages.revenue_os.celery.tasks.digital_fulfillment",
+                "task": "revenue_os.worker.tasks.digital_fulfillment",
                 "schedule": 300.0,  # Every 5 minutes
                 "options": {"queue": "default"},
             },
 
             # Process pending refunds against Stripe (idempotent)
             "process-refunds": {
-                "task": "graxia.packages.revenue_os.celery.tasks.process_refunds",
+                "task": "revenue_os.worker.tasks.process_refunds",
                 "schedule": 300.0,  # Every 5 minutes
                 "options": {"queue": "default"},
             },
 
             # Commerce ops agent - autonomous decision cycle (locked)
             "commerce-ops": {
-                "task": "graxia.packages.revenue_os.celery.tasks.commerce_ops",
+                "task": "revenue_os.worker.tasks.commerce_ops",
                 "schedule": 3600.0,  # Hourly
                 "options": {"queue": "default"},
             },
 
             # Incident alerter - Telegram for MEDIUM+ incidents (sent once)
             "incident-alerter": {
-                "task": "graxia.packages.revenue_os.celery.tasks.incident_alerter",
+                "task": "revenue_os.worker.tasks.incident_alerter",
                 "schedule": 300.0,  # Every 5 minutes
                 "options": {"queue": "critical"},
             },
 
             # Rollout gate checker - daily autonomy stage readiness (never auto-advances)
             "rollout-gate-checker": {
-                "task": "graxia.packages.revenue_os.celery.tasks.rollout_gate_checker",
+                "task": "revenue_os.worker.tasks.rollout_gate_checker",
                 "schedule": 86400.0,  # Daily
                 "options": {"queue": "reporting"},
             },
 
             # ── Phase 2 ─────────────────────────────────────────────────
             "shopify-sync": {
-                "task": "graxia.packages.revenue_os.celery.tasks.shopify_sync",
+                "task": "revenue_os.worker.tasks.shopify_sync",
                 "schedule": 300.0,  # Every 5 min
                 "options": {"queue": "default"},
             },
             "supplier-poll": {
-                "task": "graxia.packages.revenue_os.celery.tasks.supplier_poll",
+                "task": "revenue_os.worker.tasks.supplier_poll",
                 "schedule": 900.0,  # Every 15 min
                 "options": {"queue": "default"},
             },
             "ads-sync": {
-                "task": "graxia.packages.revenue_os.celery.tasks.ads_sync",
+                "task": "revenue_os.worker.tasks.ads_sync",
                 "schedule": 3600.0,  # Hourly
                 "options": {"queue": "default"},
             },
             "backtest-runner": {
-                "task": "graxia.packages.revenue_os.celery.tasks.backtest_runner",
+                "task": "revenue_os.worker.tasks.backtest_runner",
                 "schedule": 86400.0,  # Nightly
                 "options": {"queue": "reporting"},
             },
 
             # ── Phase 3 ─────────────────────────────────────────────────
             "marketplace-poll": {
-                "task": "graxia.packages.revenue_os.celery.tasks.marketplace_poll",
+                "task": "revenue_os.worker.tasks.marketplace_poll",
                 "schedule": 600.0,  # every 10 min
                 "options": {"queue": "default"},
             },
             "inventory-sync": {
-                "task": "graxia.packages.revenue_os.celery.tasks.inventory_sync",
+                "task": "revenue_os.worker.tasks.inventory_sync",
                 "schedule": 900.0,  # every 15 min
                 "options": {"queue": "default"},
             },
             "fx-refresh": {
-                "task": "graxia.packages.revenue_os.celery.tasks.fx_refresh",
+                "task": "revenue_os.worker.tasks.fx_refresh",
                 "schedule": 86400.0,  # daily
                 "options": {"queue": "reporting"},
             },
             "affiliate-review": {
-                "task": "graxia.packages.revenue_os.celery.tasks.affiliate_review",
+                "task": "revenue_os.worker.tasks.affiliate_review",
                 "schedule": 86400.0,  # daily
                 "options": {"queue": "reporting"},
             },
             "payout-recon": {
-                "task": "graxia.packages.revenue_os.celery.tasks.payout_recon",
+                "task": "revenue_os.worker.tasks.payout_recon",
                 "schedule": 3600.0,  # hourly
                 "options": {"queue": "reporting"},
             },
             "repricing": {
-                "task": "graxia.packages.revenue_os.celery.tasks.repricing",
+                "task": "revenue_os.worker.tasks.repricing",
                 "schedule": 3600.0,  # hourly
                 "options": {"queue": "default"},
             },
             "channel-health": {
-                "task": "graxia.packages.revenue_os.celery.tasks.channel_health",
+                "task": "revenue_os.worker.tasks.channel_health",
                 "schedule": 3600.0,  # hourly
                 "options": {"queue": "default"},
             },
             "delivery-sla": {
-                "task": "graxia.packages.revenue_os.celery.tasks.delivery_sla",
+                "task": "revenue_os.worker.tasks.delivery_sla",
                 "schedule": 86400.0,  # daily
                 "options": {"queue": "default"},
             },
             "growth-digest": {
-                "task": "graxia.packages.revenue_os.celery.tasks.growth_digest",
+                "task": "revenue_os.worker.tasks.growth_digest",
                 "schedule": 86400.0,  # daily
                 "options": {"queue": "reporting"},
             },
         },
     })
+
+    # ── Task registration ────────────────────────────────────────────
+    # Task modules define plain runner functions named after the module stem
+    # (no decorators in this snapshot), so bind them explicitly with names
+    # matching beat_schedule exactly. Functions whose first parameter is
+    # `self: Task` are registered bound; the rest unbound.
+    for _mod_name in list(app.conf.include or []):
+        _stem = _mod_name.rsplit(".", 1)[-1]
+        _fn = getattr(importlib.import_module(_mod_name), _stem)
+        _bind = "self" == next(iter(inspect.signature(_fn).parameters), None)
+        app.task(name=_mod_name, bind=_bind)(_fn)
 
     logger.info(
         "revenue_os_celery_app_created",

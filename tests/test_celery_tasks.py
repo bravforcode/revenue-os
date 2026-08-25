@@ -8,12 +8,12 @@ from datetime import datetime, timedelta
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
-from ..celery.tasks.daily_revenue_ops import daily_revenue_ops_with_db
-from ..celery.tasks.hourly_monitor import hourly_monitor_with_db
-from ..celery.tasks.campaign_engine import campaign_engine_with_db
-from ..celery.tasks.send_pending_emails import send_pending_emails_with_db
-from ..celery.tasks.weekly_review import weekly_review_with_db
-from ..celery.tasks.process_outbox import process_outbox_with_db
+from ..worker.tasks.daily_revenue_ops import daily_revenue_ops_with_db
+from ..worker.tasks.hourly_monitor import hourly_monitor_with_db
+from ..worker.tasks.campaign_engine import campaign_engine_with_db
+from ..worker.tasks.send_pending_emails import send_pending_emails_with_db
+from ..worker.tasks.weekly_review import weekly_review_with_db
+from ..worker.tasks.process_outbox import process_outbox_with_db
 from ..models import Lead, Order, RevenueCampaign, EmailOutbox, Approval, OutboxEvent, StrategyLog
 from ..enums import LeadStatus, CampaignStatus, EmailStatus, ApprovalStatus, ProductStatus
 from ..services.campaign_service import RevenueCampaignService
@@ -270,7 +270,7 @@ async def test_campaign_budget_auto_pause_integration(db_session: AsyncSession):
 @pytest.mark.asyncio
 async def test_commerce_ops_task_respects_lock(db_session: AsyncSession):
     from ..core.db_ops import acquire_automation_lock
-    from ..celery.tasks.commerce_ops import commerce_ops_with_db
+    from ..worker.tasks.commerce_ops import commerce_ops_with_db
 
     async with acquire_automation_lock(db_session, "commerce_ops", ttl_seconds=300):
         result = await commerce_ops_with_db(db_session)

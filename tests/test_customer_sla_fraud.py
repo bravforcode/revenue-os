@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..affiliate.service import create_affiliate, fraud_signals, record_attribution
-from ..celery.tasks.delivery_sla import delivery_sla_with_db
+from ..worker.tasks.delivery_sla import delivery_sla_with_db
 from ..core.policy_engine import PolicyEngine
 from ..enums import DeliveryStatus, IncidentSeverity, ProductStatus
 from ..models import AttributionEvent, DeliveryEvent, IncidentEvent, Order, Product

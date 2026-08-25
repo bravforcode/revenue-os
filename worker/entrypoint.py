@@ -2,8 +2,11 @@
 Revenue OS Celery entrypoint — module-level app for `celery -A` CLI.
 
 Usage:
-    celery -A graxia.packages.revenue_os.celery.entrypoint:app worker --loglevel=info
-    celery -A graxia.packages.revenue_os.celery.entrypoint:app beat --loglevel=info
+    # Run from the PARENT of the repo (or set PYTHONPATH=<parent>) so the
+    # 4-level package depth required by task modules' relative imports exists:
+    #   cd C:\ ; python -m celery -A revenue_os.worker.entrypoint:app worker --loglevel=info
+    python -m celery -A revenue_os.worker.entrypoint:app worker --loglevel=info
+    python -m celery -A revenue_os.worker.entrypoint:app beat --loglevel=info
 """
 from __future__ import annotations
 

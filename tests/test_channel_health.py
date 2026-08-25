@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..celery.tasks.channel_health import channel_health_with_db
+from ..worker.tasks.channel_health import channel_health_with_db
 from ..enums import ChannelType, IncidentSeverity
 from ..models import ChannelConnection, IncidentEvent
 

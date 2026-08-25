@@ -10,7 +10,7 @@ from __future__ import annotations
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..celery.tasks.marketplace_poll import poll_channel
+from ..worker.tasks.marketplace_poll import poll_channel
 from ..core.db_ops import acquire_automation_lock
 from ..core.policy_engine import PolicyEngine
 from ..enums import AutonomyMode, ChannelType
