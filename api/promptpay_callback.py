@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Header, HTTPException, Request
 
+from ..core.rate_limiter import rate_limit_webhook
 from ..services.promptpay_service import (
     handle_promptpay_callback,
     verify_promptpay_callback,
@@ -25,6 +26,9 @@ async def promptpay_callback(
     The handler auto-reconciles against pending orders and books ledger entries.
     """
     raw_body = await request.body()
+
+    # Rate limit (HR-05: before HMAC check to prevent brute force)
+    await rate_limit_webhook(request, "promptpay_callback")
 
     if not verify_promptpay_callback(raw_body, x_promptpay_signature):
         raise HTTPException(status_code=403, detail="Invalid PromptPay signature")

@@ -8,8 +8,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Header, HTTPException, Request
-from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..core.rate_limiter import rate_limit_webhook
 from ..enums import ApprovalStatus
 from ..models import Approval
 from ..services.telegram_service import (
@@ -33,6 +33,9 @@ async def telegram_webhook(
     All updates are HMAC-verified (HR-05) via secret_token before processing.
     """
     raw_body = await request.body()
+
+    # Rate limit
+    await rate_limit_webhook(request, "telegram_webhook")
 
     if not verify_telegram_update(raw_body, x_telegram_bot_api_secret_token):
         raise HTTPException(status_code=403, detail="Invalid Telegram secret token")

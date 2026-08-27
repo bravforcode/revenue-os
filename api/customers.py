@@ -1,233 +1,166 @@
 """
-Revenue OS — Customers API
-Customer management and analytics
+Customer Management API — CRUD, search, cross-platform identity.
 """
-from typing import List, Optional
-from uuid import UUID
-from datetime import datetime
+from __future__ import annotations
+
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, EmailStr
+from sqlalchemy import select, or_
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, and_, desc
-from pydantic import BaseModel, Field, EmailStr
 
-from ..db import get_db
-from ..models import Customer, Order
+from ..models import Customer, AuditLog
+from ..services.customer_identity import customer_profile
+from .deps import get_current_user, require_role
 
-router = APIRouter()
+router = APIRouter(prefix="/api/customers", tags=["customers"])
 
-# ── Schemas ──
+
 class CustomerCreate(BaseModel):
     email: EmailStr
     name: Optional[str] = None
-    phone: Optional[str] = None
-    metadata: Optional[dict] = None
+    stripe_customer_id: Optional[str] = None
+    tags: Optional[list] = None
+    notes: Optional[str] = None
 
-class CustomerResponse(BaseModel):
-    id: UUID
-    email: str
-    name: Optional[str]
-    phone: Optional[str]
-    total_orders: int
-    total_spent: float
-    created_at: datetime
-    updated_at: datetime
-    
-    class Config:
-        from_attributes = True
 
 class CustomerUpdate(BaseModel):
     name: Optional[str] = None
-    phone: Optional[str] = None
-    metadata: Optional[dict] = None
-
-class CustomerAnalytics(BaseModel):
-    customer_id: UUID
-    total_orders: int
-    total_revenue: float
-    average_order_value: float
-    first_order_date: Optional[datetime]
-    last_order_date: Optional[datetime]
-    lifetime_value: float
-
-class CustomerListResponse(BaseModel):
-    customers: List[CustomerResponse]
-    total: int
-    page: int
-    page_size: int
-
-# ── Endpoints ──
-
-@router.post("/", response_model=CustomerResponse, status_code=status.HTTP_201_CREATED)
-async def create_customer(
-    customer_data: CustomerCreate,
-    db: AsyncSession = Depends(get_db)
-):
-    """Create new customer or return existing"""
-    # Check if customer exists
-    existing = await db.execute(
-        select(Customer).where(Customer.email == customer_data.email)
-    )
-    customer = existing.scalar_one_or_none()
-    
-    if customer:
-        # Update if new info provided
-        if customer_data.name and not customer.name:
-            customer.name = customer_data.name
-        if customer_data.phone and not customer.phone:
-            customer.phone = customer_data.phone
-        if customer_data.metadata:
-            customer.metadata.update(customer_data.metadata)
-        
-        await db.commit()
-        await db.refresh(customer)
-        return customer
-    
-    # Create new
-    customer = Customer(
-        email=customer_data.email,
-        name=customer_data.name,
-        phone=customer_data.phone,
-        metadata=customer_data.metadata or {},
-        total_orders=0,
-        total_spent=0.0
-    )
-    
-    db.add(customer)
-    await db.commit()
-    await db.refresh(customer)
-    
-    return customer
+    tags: Optional[list] = None
+    notes: Optional[str] = None
+    stripe_customer_id: Optional[str] = None
 
 
-@router.get("/", response_model=CustomerListResponse)
+def _serialize(c: Customer) -> dict:
+    return {
+        "id": str(c.id),
+        "email": c.email,
+        "name": c.name,
+        "stripe_customer_id": c.stripe_customer_id,
+        "total_spent_cents": c.total_spent_cents,
+        "first_purchase_at": c.first_purchase_at.isoformat() if c.first_purchase_at else None,
+        "last_purchase_at": c.last_purchase_at.isoformat() if c.last_purchase_at else None,
+        "tags": c.tags,
+        "notes": c.notes,
+        "created_at": c.created_at.isoformat() if c.created_at else None,
+    }
+
+
+@router.get("")
 async def list_customers(
     search: Optional[str] = None,
-    min_orders: Optional[int] = None,
-    min_spent: Optional[float] = None,
-    page: int = Query(1, ge=1),
-    page_size: int = Query(20, ge=1, le=100),
-    db: AsyncSession = Depends(get_db)
+    tag: Optional[str] = None,
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    current_user: dict = Depends(require_role("viewer")),
 ):
-    """List customers with filters"""
-    query = select(Customer)
-    
-    if search:
-        query = query.where(
-            func.lower(Customer.email).contains(search.lower()) |
-            func.lower(Customer.name).contains(search.lower())
-        )
-    if min_orders:
-        query = query.where(Customer.total_orders >= min_orders)
-    if min_spent:
-        query = query.where(Customer.total_spent >= min_spent)
-    
-    # Count
-    count_result = await db.execute(query)
-    total = len(count_result.scalars().all())
-    
-    # Paginate
-    query = query.order_by(desc(Customer.created_at))
-    query = query.offset((page - 1) * page_size).limit(page_size)
-    
-    result = await db.execute(query)
-    customers = result.scalars().all()
-    
-    return CustomerListResponse(
-        customers=customers,
-        total=total,
-        page=page,
-        page_size=page_size
-    )
+    from ..db import get_db_session
+    async with get_db_session() as session:
+        q = select(Customer)
+        if search:
+            q = q.where(or_(
+                Customer.email.ilike(f"%{search}%"),
+                Customer.name.ilike(f"%{search}%"),
+            ))
+        q = q.order_by(Customer.created_at.desc()).offset(offset).limit(limit)
+        result = await session.execute(q)
+        customers = result.scalars().all()
+        return {"customers": [_serialize(c) for c in customers], "count": len(customers)}
 
 
-@router.get("/{customer_id}", response_model=CustomerResponse)
+@router.get("/search")
+async def search_customers(
+    q: str = Query(..., min_length=1),
+    current_user: dict = Depends(require_role("viewer")),
+):
+    """Search customers by email or name."""
+    from ..db import get_db_session
+    async with get_db_session() as session:
+        query = select(Customer).where(or_(
+            Customer.email.ilike(f"%{q}%"),
+            Customer.name.ilike(f"%{q}%"),
+        )).limit(20)
+        result = await session.execute(query)
+        customers = result.scalars().all()
+        return {"customers": [_serialize(c) for c in customers]}
+
+
+@router.get("/profile/{email:path}")
+async def get_customer_profile(
+    email: str,
+    current_user: dict = Depends(require_role("viewer")),
+):
+    """Get cross-platform customer profile (orders across all platforms)."""
+    from ..db import get_db_session
+    async with get_db_session() as session:
+        profile = await customer_profile(session, email)
+        if not profile:
+            raise HTTPException(status_code=404, detail="Customer not found")
+        return {"profile": profile}
+
+
+@router.get("/{customer_id}")
 async def get_customer(
-    customer_id: UUID,
-    db: AsyncSession = Depends(get_db)
+    customer_id: str,
+    current_user: dict = Depends(require_role("viewer")),
 ):
-    """Get customer by ID"""
-    result = await db.execute(
-        select(Customer).where(Customer.id == customer_id)
-    )
-    customer = result.scalar_one_or_none()
-    
-    if not customer:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Customer not found"
+    from ..db import get_db_session
+    async with get_db_session() as session:
+        customer = await session.get(Customer, customer_id)
+        if not customer:
+            raise HTTPException(status_code=404, detail="Customer not found")
+        return {"customer": _serialize(customer)}
+
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+async def create_customer(
+    body: CustomerCreate,
+    db: AsyncSession = Depends(require_role("manager")),
+):
+    from ..db import get_db_session
+    async with get_db_session() as session:
+        existing = await session.scalar(
+            select(Customer).where(Customer.email == body.email))
+        if existing:
+            raise HTTPException(status_code=409, detail="Customer already exists")
+        customer = Customer(
+            email=body.email, name=body.name,
+            stripe_customer_id=body.stripe_customer_id,
+            tags=body.tags or [], notes=body.notes,
         )
-    
-    return customer
+        session.add(customer)
+        session.add(AuditLog(
+            event_type="customer.created",
+            object_type="customer",
+            message=f"Customer {body.email} created",
+        ))
+        await session.flush()
+        await session.commit()
+        return {"status": "created", "customer": _serialize(customer)}
 
 
-@router.patch("/{customer_id}", response_model=CustomerResponse)
+@router.put("/{customer_id}")
 async def update_customer(
-    customer_id: UUID,
-    update_data: CustomerUpdate,
-    db: AsyncSession = Depends(get_db)
+    customer_id: str,
+    body: CustomerUpdate,
+    db: AsyncSession = Depends(require_role("manager")),
 ):
-    """Update customer"""
-    result = await db.execute(
-        select(Customer).where(Customer.id == customer_id)
-    )
-    customer = result.scalar_one_or_none()
-    
-    if not customer:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Customer not found"
-        )
-    
-    if update_data.name is not None:
-        customer.name = update_data.name
-    if update_data.phone is not None:
-        customer.phone = update_data.phone
-    if update_data.metadata is not None:
-        customer.metadata.update(update_data.metadata)
-    
-    customer.updated_at = datetime.utcnow()
-    
-    await db.commit()
-    await db.refresh(customer)
-    
-    return customer
-
-
-@router.get("/{customer_id}/analytics", response_model=CustomerAnalytics)
-async def get_customer_analytics(
-    customer_id: UUID,
-    db: AsyncSession = Depends(get_db)
-):
-    """Get customer analytics"""
-    result = await db.execute(
-        select(Customer).where(Customer.id == customer_id)
-    )
-    customer = result.scalar_one_or_none()
-    
-    if not customer:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Customer not found"
-        )
-    
-    # Get order stats
-    orders_result = await db.execute(
-        select(Order).where(
-            Order.customer_email == customer.email,
-            Order.status != "cancelled"
-        ).order_by(Order.created_at)
-    )
-    orders = orders_result.scalars().all()
-    
-    total_revenue = sum(float(o.total_amount) for o in orders if o.status != "refunded")
-    
-    return CustomerAnalytics(
-        customer_id=customer.id,
-        total_orders=len(orders),
-        total_revenue=total_revenue,
-        average_order_value=total_revenue / len(orders) if orders else 0,
-        first_order_date=orders[0].created_at if orders else None,
-        last_order_date=orders[-1].created_at if orders else None,
-        lifetime_value=total_revenue
-    )
+    from ..db import get_db_session
+    async with get_db_session() as session:
+        customer = await session.get(Customer, customer_id)
+        if not customer:
+            raise HTTPException(status_code=404, detail="Customer not found")
+        updates = body.model_dump(exclude_unset=True)
+        for k, v in updates.items():
+            if hasattr(customer, k):
+                setattr(customer, k, v)
+        session.add(AuditLog(
+            event_type="customer.updated",
+            object_type="customer",
+            object_id=customer_id,
+            message=f"Customer updated: {list(updates.keys())}",
+        ))
+        await session.flush()
+        await session.commit()
+        return {"status": "updated", "customer": _serialize(customer)}

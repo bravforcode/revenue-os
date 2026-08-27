@@ -15,7 +15,7 @@ from datetime import datetime, date
 from typing import Optional
 
 import structlog
-from sqlalchemy import select, and_
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..enums import ChannelType, LedgerEntryType

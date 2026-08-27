@@ -1,0 +1,80 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+
+const nav = [
+  { href: "/", label: "Dashboard", icon: "📊" },
+  { href: "/orders", label: "Orders", icon: "📦" },
+  { href: "/customers", label: "Customers", icon: "👥" },
+  { href: "/products", label: "Products", icon: "🏷️" },
+  { href: "/campaigns", label: "Campaigns", icon: "📢" },
+  { href: "/approvals", label: "Approvals", icon: "✅" },
+  { href: "/subscriptions", label: "Subscriptions", icon: "🔄" },
+  { href: "/analytics", label: "Analytics", icon: "📈" },
+  { divider: true, label: "Finance" },
+  { href: "/payouts", label: "Payouts", icon: "💰" },
+  { href: "/dead-letters", label: "Dead Letters", icon: "📮" },
+  { divider: true, label: "System" },
+  { href: "/webhooks", label: "Webhooks", icon: "🔗" },
+  { href: "/audit", label: "Audit Log", icon: "📋" },
+  { href: "/health", label: "Health", icon: "🏥" },
+  { href: "/settings", label: "Settings", icon: "⚙️" },
+];
+
+export function Sidebar() {
+  const pathname = usePathname();
+
+  return (
+    <aside className="flex h-screen w-64 flex-col border-r border-gray-200 bg-white">
+      {/* Logo */}
+      <div className="flex items-center gap-3 border-b border-gray-100 px-6 py-5">
+        <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-600 text-white font-bold text-lg">
+          R
+        </div>
+        <div>
+          <h1 className="text-sm font-bold text-gray-900">Revenue OS</h1>
+          <p className="text-xs text-gray-500">Admin Panel</p>
+        </div>
+      </div>
+
+      {/* Navigation */}
+      <nav className="flex-1 overflow-y-auto px-3 py-4">
+        {nav.map((item, i) => {
+          if ("divider" in item && item.divider) {
+            return (
+              <div key={i} className="mb-1 mt-4 px-3">
+                <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
+                  {item.label}
+                </p>
+              </div>
+            );
+          }
+
+          const href = "href" in item ? item.href : "/";
+          const isActive = pathname === href;
+
+          return (
+            <Link
+              key={href}
+              href={href}
+              className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                isActive
+                  ? "bg-indigo-50 text-indigo-700"
+                  : "text-gray-600 hover:bg-gray-50 hover:text-gray-900"
+              }`}
+            >
+              <span className="text-base">{"icon" in item ? item.icon : ""}</span>
+              {"label" in item ? item.label : ""}
+            </Link>
+          );
+        })}
+      </nav>
+
+      {/* Footer */}
+      <div className="border-t border-gray-100 px-6 py-3">
+        <p className="text-xs text-gray-400">Revenue OS v1.0</p>
+      </div>
+    </aside>
+  );
+}

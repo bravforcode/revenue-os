@@ -27,25 +27,50 @@ from graxia.packages.revenue_os.api.telegram import router as telegram_router  #
 from graxia.packages.revenue_os.api.stripe_export import router as stripe_export_router  # noqa: E402
 from graxia.packages.revenue_os.api.dashboard import router as dashboard_router  # noqa: E402
 from graxia.packages.revenue_os.api.dead_letter import router as dead_letter_router  # noqa: E402
+from graxia.packages.revenue_os.api.auth import router as auth_router  # noqa: E402
+from graxia.packages.revenue_os.api.campaigns import router as campaigns_router  # noqa: E402
+from graxia.packages.revenue_os.api.subscriptions import router as subscriptions_router  # noqa: E402
+from graxia.packages.revenue_os.api.audit_log import router as audit_router  # noqa: E402
+from graxia.packages.revenue_os.api.suppliers import router as suppliers_router  # noqa: E402
+from graxia.packages.revenue_os.api.webhook_logs import router as webhook_logs_router  # noqa: E402
+from graxia.packages.revenue_os.api.health import router as health_router  # noqa: E402
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="Revenue OS", version="10.0.0")
+    app = FastAPI(title="Revenue OS", version="11.0.0")
 
+    # ── Core CRUD ─────────────────────────────────────────────────────────
     app.include_router(orders_router, prefix="/api/orders", tags=["orders"])
     app.include_router(products_router, prefix="/api/products", tags=["products"])
-    app.include_router(webhooks_router, prefix="/api/webhooks", tags=["webhooks"])
     app.include_router(customers_router, prefix="/api/customers", tags=["customers"])
+    app.include_router(campaigns_router, prefix="/api/campaigns", tags=["campaigns"])
+    app.include_router(subscriptions_router, prefix="/api/subscriptions", tags=["subscriptions"])
+    app.include_router(suppliers_router, prefix="/api/suppliers", tags=["suppliers"])
+
+    # ── Analytics & Dashboard ──────────────────────────────────────────────
     app.include_router(analytics_router, prefix="/api/analytics", tags=["analytics"])
+    app.include_router(dashboard_router, prefix="/api", tags=["dashboard"])
+
+    # ── Webhooks & Integrations ────────────────────────────────────────────
+    app.include_router(webhooks_router, prefix="/api/webhooks", tags=["webhooks"])
+    app.include_router(webhook_logs_router, prefix="/api", tags=["webhook-logs"])
     app.include_router(checkout_router, prefix="/api/checkout", tags=["checkout"])
     app.include_router(line_oa_router, prefix="/api", tags=["line-oa"])
-    app.include_router(payout_csv_router, prefix="/api", tags=["payouts"])
+    app.include_router(telegram_router, prefix="/api", tags=["telegram"])
+
+    # ── Payments & Payouts ─────────────────────────────────────────────────
     app.include_router(promptpay_router, prefix="/api", tags=["promptpay"])
     app.include_router(promptpay_callback_router, prefix="/api", tags=["promptpay-callback"])
-    app.include_router(telegram_router, prefix="/api", tags=["telegram"])
+    app.include_router(payout_csv_router, prefix="/api", tags=["payouts"])
     app.include_router(stripe_export_router, prefix="/api", tags=["payouts-export"])
-    app.include_router(dashboard_router, prefix="/api", tags=["dashboard"])
     app.include_router(dead_letter_router, prefix="/api", tags=["dead-letter"])
+
+    # ── Auth & Admin ───────────────────────────────────────────────────────
+    app.include_router(auth_router, prefix="/api", tags=["auth"])
+    app.include_router(audit_router, prefix="/api", tags=["audit"])
+
+    # ── Health & Monitoring ────────────────────────────────────────────────
+    app.include_router(health_router, tags=["health"])
 
     @app.get("/health")
     async def health():
