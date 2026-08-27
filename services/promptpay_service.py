@@ -15,7 +15,6 @@ import hmac
 import os
 from datetime import datetime, timezone
 from typing import Optional
-from uuid import uuid4
 
 import structlog
 from sqlalchemy import select
@@ -137,6 +136,9 @@ async def handle_promptpay_callback(
         )
 
     if order is None:
+        # Commit WebhookEvent + mark as dead-letter for retry
+        from ..services.promptpay_dead_letter import mark_unmatched
+        await mark_unmatched(db, callback_id, body, error="no_matching_order")
         logger.warning("promptpay_no_matching_order", callback_id=callback_id, amount_thb=amount_thb)
         return {
             "processed": True,
@@ -156,13 +158,6 @@ async def handle_promptpay_callback(
     if already_charged is not None:
         return {"processed": True, "matched": True, "order_id": str(order.id), "reason": "already_charged"}
 
-    paid_at = None
-    if paid_at_str:
-        try:
-            paid_at = datetime.fromisoformat(paid_at_str.replace("Z", "+00:00"))
-        except (ValueError, TypeError):
-            paid_at = datetime.now(timezone.utc)
-
     db.add(LedgerEntry(
         order_id=order.id,
         entry_type=LedgerEntryType.CHARGE,
@@ -173,7 +168,6 @@ async def handle_promptpay_callback(
             "promptpay_callback_id": callback_id,
             "transaction_id": transaction_id,
             "amount_thb": amount_thb,
-            "paid_at": paid_at_str,
         },
     ))
 

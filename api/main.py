@@ -25,6 +25,8 @@ from graxia.packages.revenue_os.api.promptpay import router as promptpay_router 
 from graxia.packages.revenue_os.api.promptpay_callback import router as promptpay_callback_router  # noqa: E402
 from graxia.packages.revenue_os.api.telegram import router as telegram_router  # noqa: E402
 from graxia.packages.revenue_os.api.stripe_export import router as stripe_export_router  # noqa: E402
+from graxia.packages.revenue_os.api.dashboard import router as dashboard_router  # noqa: E402
+from graxia.packages.revenue_os.api.dead_letter import router as dead_letter_router  # noqa: E402
 
 
 def create_app() -> FastAPI:
@@ -42,6 +44,8 @@ def create_app() -> FastAPI:
     app.include_router(promptpay_callback_router, prefix="/api", tags=["promptpay-callback"])
     app.include_router(telegram_router, prefix="/api", tags=["telegram"])
     app.include_router(stripe_export_router, prefix="/api", tags=["payouts-export"])
+    app.include_router(dashboard_router, prefix="/api", tags=["dashboard"])
+    app.include_router(dead_letter_router, prefix="/api", tags=["dead-letter"])
 
     @app.get("/health")
     async def health():

@@ -733,6 +733,7 @@ class WebhookEvent(Base):
 
     payload: Mapped[Optional[dict]] = mapped_column(JSONB)
     processing_error: Mapped[Optional[str]] = mapped_column(Text)
+    retry_count: Mapped[int] = mapped_column(Integer, default=0)
 
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     processed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))

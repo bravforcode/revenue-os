@@ -90,6 +90,7 @@ def create_revenue_os_celery_app(settings) -> Celery:
             "revenue_os.worker.tasks.delivery_sla",
             "revenue_os.worker.tasks.growth_digest",
             "revenue_os.worker.tasks.payout_csv_import",
+            "revenue_os.worker.tasks.promptpay_dead_letter_retry",
         ],
 
         # Beat Schedule (24/7 Automation)
@@ -250,6 +251,11 @@ def create_revenue_os_celery_app(settings) -> Celery:
                 "task": "revenue_os.worker.tasks.payout_csv_import",
                 "schedule": crontab(minute=0, hour="*/6"),  # every 6 hours
                 "options": {"queue": "reporting"},
+            },
+            "promptpay-dead-letter-retry": {
+                "task": "revenue_os.worker.tasks.promptpay_dead_letter_retry",
+                "schedule": 900.0,  # every 15 minutes
+                "options": {"queue": "default"},
             },
         },
     })
