@@ -89,6 +89,7 @@ def create_revenue_os_celery_app(settings) -> Celery:
             "revenue_os.worker.tasks.channel_health",
             "revenue_os.worker.tasks.delivery_sla",
             "revenue_os.worker.tasks.growth_digest",
+            "revenue_os.worker.tasks.payout_csv_import",
         ],
 
         # Beat Schedule (24/7 Automation)
@@ -243,6 +244,11 @@ def create_revenue_os_celery_app(settings) -> Celery:
             "growth-digest": {
                 "task": "revenue_os.worker.tasks.growth_digest",
                 "schedule": 86400.0,  # daily
+                "options": {"queue": "reporting"},
+            },
+            "payout-csv-import": {
+                "task": "revenue_os.worker.tasks.payout_csv_import",
+                "schedule": crontab(minute=0, hour="*/6"),  # every 6 hours
                 "options": {"queue": "reporting"},
             },
         },

@@ -19,6 +19,9 @@ from graxia.packages.revenue_os.api.orders import router as orders_router  # noq
 from graxia.packages.revenue_os.api.products import router as products_router  # noqa: E402
 from graxia.packages.revenue_os.api.webhooks import router as webhooks_router  # noqa: E402
 from graxia.services.revenue_os_api.routers.checkout import router as checkout_router  # noqa: E402
+from graxia.packages.revenue_os.api.line_oa import router as line_oa_router  # noqa: E402
+from graxia.packages.revenue_os.api.payout_csv import router as payout_csv_router  # noqa: E402
+from graxia.packages.revenue_os.api.promptpay import router as promptpay_router  # noqa: E402
 
 
 def create_app() -> FastAPI:
@@ -30,6 +33,9 @@ def create_app() -> FastAPI:
     app.include_router(customers_router, prefix="/api/customers", tags=["customers"])
     app.include_router(analytics_router, prefix="/api/analytics", tags=["analytics"])
     app.include_router(checkout_router, prefix="/api/checkout", tags=["checkout"])
+    app.include_router(line_oa_router, prefix="/api", tags=["line-oa"])
+    app.include_router(payout_csv_router, prefix="/api", tags=["payouts"])
+    app.include_router(promptpay_router, prefix="/api", tags=["promptpay"])
 
     @app.get("/health")
     async def health():

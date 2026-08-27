@@ -23,6 +23,7 @@ dependencies = [
     "python-dotenv>=1.0",
     "email-validator>=2.0",
     "stripe>=8.0",
+    "qrcode>=8.2",
 ]
 
 [project.optional-dependencies]
