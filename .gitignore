@@ -19,3 +19,6 @@ build/
 celerybeat-schedule
 celerybeat.pid
 .claude-flow/
+dashboard/node_modules/
+dashboard/.next/
+dashboard/package-lock.json

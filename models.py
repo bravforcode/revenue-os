@@ -47,6 +47,7 @@ class Order(Base):
     )
 
     id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    tenant_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)  # Multi-tenant isolation
     platform: Mapped[str] = mapped_column(String(50), nullable=False)  # "stripe" | "gumroad" | "manual"
     platform_order_id: Mapped[str] = mapped_column(String(255), nullable=False)
     idempotency_key: Mapped[str] = mapped_column(
@@ -79,11 +80,14 @@ class LedgerEntry(Base):
     Append-only financial ledger - never UPDATE, only INSERT
     """
     __tablename__ = "revenue_os_ledger_entries"
+
+    tenant_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)  # Multi-tenant
     __table_args__ = (
         CheckConstraint("amount_cents != 0", name="ck_ledger_nonzero"),
         Index("ix_ledger_order_id", "order_id"),
         Index("ix_ledger_entry_type", "entry_type"),
         Index("ix_ledger_created_at", "created_at"),
+        Index("ix_ledger_tenant_id", "tenant_id"),
     )
 
     id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -192,6 +196,7 @@ class Product(Base):
     )
 
     id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    tenant_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)  # Multi-tenant
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     slug: Mapped[str] = mapped_column(String(255), nullable=False)
     type: Mapped[ProductType] = mapped_column(SAEnum(ProductType), default=ProductType.LOW_TICKET)
@@ -232,6 +237,7 @@ class Customer(Base):
     )
 
     id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    tenant_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)  # Multi-tenant
     email: Mapped[str] = mapped_column(String(255), nullable=False)
     name: Mapped[Optional[str]] = mapped_column(String(255))
 
@@ -344,6 +350,7 @@ class RevenueCampaign(Base):
     )
 
     id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    tenant_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)  # Multi-tenant
     product_id: Mapped[Optional[UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("revenue_os_products.id"))
 
     name: Mapped[str] = mapped_column(String(255), nullable=False)

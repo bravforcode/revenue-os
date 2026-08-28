@@ -34,6 +34,8 @@ from graxia.packages.revenue_os.api.audit_log import router as audit_router  # n
 from graxia.packages.revenue_os.api.suppliers import router as suppliers_router  # noqa: E402
 from graxia.packages.revenue_os.api.webhook_logs import router as webhook_logs_router  # noqa: E402
 from graxia.packages.revenue_os.api.health import router as health_router  # noqa: E402
+from graxia.packages.revenue_os.api.oauth2 import router as oauth2_router  # noqa: E402
+from graxia.packages.revenue_os.api.websocket import router as ws_router, stats_router as ws_stats_router  # noqa: E402
 
 
 def create_app() -> FastAPI:
@@ -68,6 +70,11 @@ def create_app() -> FastAPI:
     # ── Auth & Admin ───────────────────────────────────────────────────────
     app.include_router(auth_router, prefix="/api", tags=["auth"])
     app.include_router(audit_router, prefix="/api", tags=["audit"])
+
+    # ── OAuth2 & WebSocket ─────────────────────────────────────────────────
+    app.include_router(oauth2_router, prefix="/api", tags=["oauth2"])
+    app.include_router(ws_router, tags=["websocket"])
+    app.include_router(ws_stats_router, prefix="/api", tags=["websocket"])
 
     # ── Health & Monitoring ────────────────────────────────────────────────
     app.include_router(health_router, tags=["health"])

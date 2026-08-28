@@ -160,7 +160,7 @@ export const webhooks = {
 
 // ─── Subscriptions ────────────────────────────────────
 export const subscriptions = {
-  list: (params?: { customer_id?: string; status?: string }) => {
+  list: (params?: { customer_id?: string; status?: string; limit?: number }) => {
     const qs = new URLSearchParams(params as any).toString();
     return request<{ subscriptions: any[]; total: number }>(`/api/subscriptions${qs ? `?${qs}` : ""}`);
   },

@@ -51,7 +51,7 @@ export function Sidebar() {
             );
           }
 
-          const href = "href" in item ? item.href : "/";
+          const href = "href" in item ? item.href as string : "/";
           const isActive = pathname === href;
 
           return (
