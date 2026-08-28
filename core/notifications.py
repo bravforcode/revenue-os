@@ -11,10 +11,15 @@ Channels:
   - "system"      → health alerts, incidents
 
 Architecture:
-  - ConnectionManager tracks per-user WebSocket connections
-  - Notifications published via Redis PubSub (scales across workers)
-  - Falls back to in-memory broadcast for single-instance mode
+  - ConnectionManager tracks per-user WebSocket connections (local, per-worker)
+  - Broadcasts are published to Redis PubSub for cross-worker delivery
+  - Each worker subscribes to Redis and delivers to its local connections
+  - Falls back to in-memory-only when Redis is unavailable (single-instance mode)
   - Dashboard subscribes via WS /ws/notifications?token=<jwt>
+
+Redis channels:
+  - revenue_os:ws:{channel} — one PubSub channel per notification channel
+  - Messages carry the full JSON payload + metadata for routing
 
 Security:
   - WS connections authenticated via JWT token (query param)
@@ -45,23 +50,154 @@ CHANNELS = {
 
 ALL_CHANNELS = list(CHANNELS.keys())
 
+# Redis PubSub channel prefix
+REDIS_WS_PREFIX = "revenue_os:ws:"
+
 
 # ── Connection Manager ─────────────────────────────────────────────────────
 
 class ConnectionManager:
     """Manages WebSocket connections grouped by user and channel.
 
+    Broadcasts are published to Redis PubSub when available, enabling
+    cross-worker delivery. Each worker subscribes to Redis and delivers
+    received messages to its local connections.
+
     Usage:
         manager = ConnectionManager()
         await manager.connect(websocket, user_id="u123", channels=["orders", "approvals"])
         await manager.broadcast("orders", {"type": "order.created", "order_id": "..."})
+
+    Redis PubSub:
+        - Enabled when REDIS_URL env var is set
+        - Lazy connection: Redis is connected on first broadcast
+        - Falls back gracefully to in-memory if Redis is unavailable
     """
 
     def __init__(self):
         # user_id -> {channel -> set of WebSockets}
         self._connections: dict[str, dict[str, set[WebSocket]]] = {}
         self._lock = asyncio.Lock()
-        self._redis = None  # lazy-init Redis PubSub for multi-instance
+        # Redis PubSub for multi-worker scaling
+        self._redis = None
+        self._redis_pubsub = None
+        self._redis_subscribed_channels: set[str] = set()
+        self._subscriber_task: Optional[asyncio.Task] = None
+        self._redis_healthy = True  # track health to avoid repeated failed reconnects
+        self._node_id = os.getenv("WORKER_NODE_ID", f"node-{os.getpid()}")
+
+    async def _ensure_redis(self) -> bool:
+        """Lazily connect to Redis for PubSub. Returns True if connected."""
+        if self._redis is not None:
+            return True
+        if not self._redis_healthy:
+            return False
+
+        redis_url = os.getenv("REDIS_URL")
+        if not redis_url:
+            self._redis_healthy = False
+            return False
+
+        try:
+            import redis.asyncio as aioredis
+            self._redis = aioredis.from_url(
+                redis_url,
+                decode_responses=True,
+                socket_connect_timeout=3,
+                socket_timeout=5,
+            )
+            await self._redis.ping()
+            logger.info("ws_redis_connected", redis_url=redis_url, node_id=self._node_id)
+            return True
+        except Exception as exc:
+            logger.warning("ws_redis_connect_failed", error=str(exc))
+            self._redis = None
+            self._redis_healthy = False
+            return False
+
+    async def _start_subscriber(self) -> None:
+        """Start background Redis PubSub subscriber task."""
+        if self._subscriber_task is not None:
+            return
+
+        if not await self._ensure_redis():
+            return
+
+        try:
+            self._redis_pubsub = self._redis.pubsub()
+            await self._redis_pubsub.subscribe(
+                *[f"{REDIS_WS_PREFIX}{ch}" for ch in ALL_CHANNELS]
+            )
+            self._redis_subscribed_channels = set(ALL_CHANNELS)
+
+            self._subscriber_task = asyncio.create_task(
+                self._subscriber_loop(),
+                name=f"ws-subscriber-{self._node_id}",
+            )
+            logger.info(
+                "ws_subscriber_started",
+                node_id=self._node_id,
+                channels=list(ALL_CHANNELS),
+            )
+        except Exception as exc:
+            logger.warning("ws_subscriber_start_failed", error=str(exc))
+
+    async def _subscriber_loop(self) -> None:
+        """Background loop: receive messages from Redis and deliver locally."""
+        try:
+            while True:
+                message = await self._redis_pubsub.get_message(
+                    ignore_subscribe_messages=True,
+                    timeout=1.0,
+                )
+                if message is None:
+                    await asyncio.sleep(0.01)
+                    continue
+
+                if message["type"] != "message":
+                    continue
+
+                try:
+                    payload_str = message["data"]
+                    if isinstance(payload_str, bytes):
+                        payload_str = payload_str.decode("utf-8")
+                    payload = json.loads(payload_str)
+                except (json.JSONDecodeError, TypeError) as exc:
+                    logger.warning("ws_redis_parse_error", error=str(exc))
+                    continue
+
+                # Skip messages from this node (already delivered locally)
+                source_node = payload.get("_source_node")
+                if source_node == self._node_id:
+                    continue
+
+                channel = payload.get("channel", "")
+                await self._deliver_locally(channel, payload)
+        except asyncio.CancelledError:
+            pass
+        except Exception as exc:
+            logger.warning("ws_subscriber_loop_error", error=str(exc))
+
+    async def _deliver_locally(self, channel: str, payload: dict) -> int:
+        """Deliver a pre-built payload to all local connections on a channel."""
+        payload_str = json.dumps(payload, default=str)
+        sent = 0
+        dead: list[tuple[str, WebSocket]] = []
+
+        async with self._lock:
+            for uid, channels in self._connections.items():
+                sockets = channels.get(channel, set())
+                for ws in list(sockets):
+                    try:
+                        await ws.send_text(payload_str)
+                        sent += 1
+                    except Exception:
+                        dead.append((uid, ws))
+
+        for uid, ws in dead:
+            await self.disconnect(ws, uid)
+
+        return sent
 
     async def connect(
         self,
@@ -82,6 +218,10 @@ class ConnectionManager:
                 if ch not in self._connections[user_id]:
                     self._connections[user_id][ch] = set()
                 self._connections[user_id][ch].add(websocket)
+
+        # Start Redis subscriber on first connection
+        if self._subscriber_task is None:
+            asyncio.create_task(self._start_subscriber())
 
         logger.info("ws_connected", user_id=user_id, channels=channels)
 
@@ -115,13 +255,20 @@ class ConnectionManager:
         """Broadcast a message to all connections on a channel.
 
         If user_id is specified, only send to that user's connections.
-        Returns the number of connections the message was sent to.
+
+        When Redis is available, publishes to Redis PubSub for cross-worker
+        delivery AND delivers locally (optimization: skip the roundtrip).
+        When Redis is unavailable, delivers locally only (single-instance mode).
+
+        Returns the number of connections the message was sent to (local only;
+        cross-worker delivery count is not tracked).
         """
-        payload = json.dumps({
+        payload = {
             "channel": channel,
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "data": message,
-        }, default=str)
+            "_source_node": self._node_id,
+        }
 
         sent = 0
         dead: list[tuple[str, WebSocket]] = []
@@ -133,7 +280,7 @@ class ConnectionManager:
                 sockets = channels.get(channel, set())
                 for ws in list(sockets):
                     try:
-                        await ws.send_text(payload)
+                        await ws.send_text(json.dumps(payload, default=str))
                         sent += 1
                     except Exception:
                         dead.append((uid, ws))
@@ -141,6 +288,19 @@ class ConnectionManager:
         # Cleanup dead connections
         for uid, ws in dead:
             await self.disconnect(ws, uid)
+
+        # Publish to Redis PubSub for cross-worker delivery
+        if self._redis_healthy or self._redis is not None:
+            try:
+                if await self._ensure_redis():
+                    redis_channel = f"{REDIS_WS_PREFIX}{channel}"
+                    await self._redis.publish(redis_channel, json.dumps(payload, default=str))
+            except Exception as exc:
+                logger.warning("ws_redis_publish_failed", channel=channel, error=str(exc))
+                # Mark Redis as unhealthy temporarily
+                self._redis_healthy = False
+                # Schedule reconnect after 30s
+                asyncio.get_event_loop().call_later(30, lambda: setattr(self, '_redis_healthy', True))
 
         return sent
 
@@ -159,6 +319,30 @@ class ConnectionManager:
             **extra,
         })
 
+    async def close(self) -> None:
+        """Gracefully shut down the subscriber and Redis connection."""
+        if self._subscriber_task:
+            self._subscriber_task.cancel()
+            try:
+                await self._subscriber_task
+            except asyncio.CancelledError:
+                pass
+            self._subscriber_task = None
+
+        if self._redis_pubsub:
+            try:
+                await self._redis_pubsub.unsubscribe()
+            except Exception:
+                pass
+            self._redis_pubsub = None
+
+        if self._redis:
+            try:
+                await self._redis.close()
+            except Exception:
+                pass
+            self._redis = None
+
     @property
     def active_connections(self) -> int:
         """Total number of active WebSocket connections."""
@@ -172,6 +356,11 @@ class ConnectionManager:
     def active_users(self) -> int:
         """Number of unique users with active connections."""
         return len(self._connections)
+
+    @property
+    def redis_connected(self) -> bool:
+        """Whether Redis PubSub is connected."""
+        return self._redis is not None and self._redis_healthy
 
 
 # Global singleton
