@@ -42,8 +42,8 @@ class DeadLetterRetryResponse(BaseModel):
 
 @router.get("/promptpay/dead-letters", response_model=DeadLetterListResponse)
 async def list_dead_letters(
+    request: Request,
     include_exhausted: bool = False,
-    request=None,
 ):
     """List dead-lettered PromptPay callbacks.
 
@@ -60,7 +60,7 @@ async def list_dead_letters(
 
 
 @router.post("/promptpay/dead-letters/retry", response_model=DeadLetterRetryResponse)
-async def retry_dead_letters_endpoint(request=None):
+async def retry_dead_letters_endpoint(request: Request):
     """Trigger retry of all pending dead-lettered PromptPay callbacks.
 
     Retries callbacks that haven't exceeded MAX_RETRIES. Callbacks that

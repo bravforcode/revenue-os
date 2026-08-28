@@ -154,6 +154,7 @@ class RateLimitMiddleware:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             await self.app(scope, receive, send)
+            return
 
         # We can't easily add headers after the response has started,
         # so this middleware is mainly for logging. The actual enforcement

@@ -35,11 +35,19 @@ from graxia.packages.revenue_os.api.suppliers import router as suppliers_router 
 from graxia.packages.revenue_os.api.webhook_logs import router as webhook_logs_router  # noqa: E402
 from graxia.packages.revenue_os.api.health import router as health_router  # noqa: E402
 from graxia.packages.revenue_os.api.oauth2 import router as oauth2_router  # noqa: E402
+from graxia.packages.revenue_os.api.apikeys import router as apikeys_router  # noqa: E402
 from graxia.packages.revenue_os.api.websocket import router as ws_router, stats_router as ws_stats_router  # noqa: E402
 
 
 def create_app() -> FastAPI:
     app = FastAPI(title="Revenue OS", version="11.0.0")
+
+    # ── Multi-tenant middleware (extracts X-Tenant-ID header) ───────────
+    try:
+        from ..core.tenant_middleware import TenantMiddleware
+        app.add_middleware(TenantMiddleware)
+    except Exception:
+        pass  # optional — tenant middleware not required for single-tenant
 
     # ── Core CRUD ─────────────────────────────────────────────────────────
     app.include_router(orders_router, prefix="/api/orders", tags=["orders"])
@@ -71,7 +79,8 @@ def create_app() -> FastAPI:
     app.include_router(auth_router, prefix="/api", tags=["auth"])
     app.include_router(audit_router, prefix="/api", tags=["audit"])
 
-    # ── OAuth2 & WebSocket ─────────────────────────────────────────────────
+    # ── API Keys & OAuth2 ──────────────────────────────────────────────────
+    app.include_router(apikeys_router, prefix="/api", tags=["api-keys"])
     app.include_router(oauth2_router, prefix="/api", tags=["oauth2"])
     app.include_router(ws_router, tags=["websocket"])
     app.include_router(ws_stats_router, prefix="/api", tags=["websocket"])

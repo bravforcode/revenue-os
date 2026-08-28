@@ -167,6 +167,19 @@ class OrderService:
 
                 await db.commit()
 
+                # Publish real-time notification via WebSocket
+                try:
+                    from ..core.notifications import publish_order_event
+                    await publish_order_event(
+                        event_type="order.created",
+                        order_id=str(order.id),
+                        platform=platform,
+                        status=order.status.value,
+                        amount_cents=amount_cents,
+                    )
+                except Exception:
+                    pass  # notification failure must not block order creation
+
                 logger.info(
                     "order_created",
                     order_id=str(order.id),
@@ -285,6 +298,20 @@ class OrderService:
         old_status = order.status
         order.status = status
         await db.commit()
+
+        # Publish real-time notification via WebSocket
+        try:
+            from ..core.notifications import publish_order_event
+            await publish_order_event(
+                event_type="order.status_changed",
+                order_id=str(order_id),
+                platform=order.platform,
+                status=status.value,
+                amount_cents=order.amount_cents,
+                old_status=old_status.value,
+            )
+        except Exception:
+            pass
 
         logger.info(
             "order_status_updated",

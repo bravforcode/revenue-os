@@ -139,6 +139,18 @@ async def handle_promptpay_callback(
         # Commit WebhookEvent + mark as dead-letter for retry
         from ..services.promptpay_dead_letter import mark_unmatched
         await mark_unmatched(db, callback_id, body, error="no_matching_order")
+
+        # Publish dead-letter notification via WebSocket
+        try:
+            from ..core.notifications import publish_dead_letter_event
+            await publish_dead_letter_event(
+                callback_id=callback_id,
+                amount_cents=int(round(float(amount_thb) * 100)) if amount_thb else 0,
+                reason="no_matching_order",
+            )
+        except Exception:
+            pass
+
         logger.warning("promptpay_no_matching_order", callback_id=callback_id, amount_thb=amount_thb)
         return {
             "processed": True,
@@ -187,6 +199,19 @@ async def handle_promptpay_callback(
         event.processed_at = datetime.now(timezone.utc)
 
     await db.commit()
+
+    # Publish real-time notification via WebSocket
+    try:
+        from ..core.notifications import publish_payment_event
+        await publish_payment_event(
+            event_type="payment.confirmed",
+            callback_id=callback_id,
+            order_id=str(order.id),
+            amount_cents=order.amount_cents,
+            matched=True,
+        )
+    except Exception:
+        pass
 
     logger.info(
         "promptpay_payment_confirmed",

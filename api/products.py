@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from ..db import get_db
 from ..models import Product
 from ..enums import ProductStatus, ProductType
+from ..core.tenant import filter_by_tenant, set_tenant_on_instance
 
 router = APIRouter()
 
@@ -86,6 +87,7 @@ async def create_product(
         sku=product_data.sku,
         metadata=product_data.metadata or {}
     )
+    set_tenant_on_instance(product)
 
     db.add(product)
     await db.commit()
@@ -106,7 +108,7 @@ async def list_products(
     db: AsyncSession = Depends(get_db)
 ):
     """List products with filters"""
-    query = select(Product)
+    query = filter_by_tenant(select(Product), Product)
 
     if status:
         query = query.where(Product.status == status)

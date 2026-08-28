@@ -181,6 +181,19 @@ class ApprovalService:
 
                 await db.commit()
 
+                # Publish real-time notification via WebSocket
+                try:
+                    from ..core.notifications import publish_approval_event
+                    await publish_approval_event(
+                        event_type="approval.approved",
+                        approval_id=str(approval.id),
+                        decision="approved",
+                        requested_by=approval.requested_by_agent or "",
+                        channel="system",
+                    )
+                except Exception:
+                    pass
+
                 logger.info(
                     "approval_approved",
                     approval_id=str(approval_id),
@@ -266,6 +279,19 @@ class ApprovalService:
                 await EmailService.cancel_email(db, email.id)
 
             await db.commit()
+
+            # Publish real-time notification via WebSocket
+            try:
+                from ..core.notifications import publish_approval_event
+                await publish_approval_event(
+                    event_type="approval.rejected",
+                    approval_id=str(approval.id),
+                    decision="rejected",
+                    requested_by=approval.requested_by_agent or "",
+                    channel="system",
+                )
+            except Exception:
+                pass
 
             logger.info(
                 "approval_rejected",

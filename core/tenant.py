@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Optional, Type
 
-from sqlalchemy import Select, and_
+from sqlalchemy import Select, and_, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
@@ -165,9 +165,7 @@ async def get_tenant_db(
     if tenant_id:
         # Set session variable for RLS policies (PostgreSQL)
         await db.execute(
-            __import__("sqlalchemy").text(
-                "SET app.current_tenant = :tenant_id"
-            ),
+            text("SET app.current_tenant = :tenant_id"),
             {"tenant_id": tenant_id},
         )
 

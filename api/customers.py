@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..models import Customer, AuditLog
 from ..services.customer_identity import customer_profile
 from .deps import get_current_user, require_role
+from ..core.tenant import filter_by_tenant, set_tenant_on_instance
 
 router = APIRouter(prefix="/api/customers", tags=["customers"])
 
@@ -57,7 +58,7 @@ async def list_customers(
 ):
     from ..db import get_db_session
     async with get_db_session() as session:
-        q = select(Customer)
+        q = filter_by_tenant(select(Customer), Customer)
         if search:
             q = q.where(or_(
                 Customer.email.ilike(f"%{search}%"),
@@ -77,7 +78,7 @@ async def search_customers(
     """Search customers by email or name."""
     from ..db import get_db_session
     async with get_db_session() as session:
-        query = select(Customer).where(or_(
+        query = filter_by_tenant(select(Customer), Customer).where(or_(
             Customer.email.ilike(f"%{q}%"),
             Customer.name.ilike(f"%{q}%"),
         )).limit(20)
@@ -129,6 +130,7 @@ async def create_customer(
             stripe_customer_id=body.stripe_customer_id,
             tags=body.tags or [], notes=body.notes,
         )
+        set_tenant_on_instance(customer)
         session.add(customer)
         session.add(AuditLog(
             event_type="customer.created",

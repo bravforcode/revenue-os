@@ -48,8 +48,8 @@ async def register(body: RegisterRequest, db=Depends(require_role("admin"))):
 
 
 @router.post("/login", response_model=dict)
-async def login(body: UserLogin, db=Depends(get_current_user.__wrapped__)):
-    """Login with email + password. Returns JWT tokens."""
+async def login(body: UserLogin):
+    """Login with email + password. Returns JWT tokens. No auth required."""
     from ..db import get_db_session
     async with get_db_session() as session:
         user = await authenticate_user(session, body.email, body.password)

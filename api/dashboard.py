@@ -7,7 +7,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from typing import Optional
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, and_
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -65,9 +65,9 @@ class DashboardOverview(BaseModel):
 
 @router.get("/dashboard/overview", response_model=DashboardOverview)
 async def dashboard_overview(
+    request: Request,
     start_date: Optional[date] = Query(None, description="Start date (inclusive)"),
     end_date: Optional[date] = Query(None, description="End date (exclusive)"),
-    request=None,
 ):
     """Get aggregated dashboard stats across PromptPay, Telegram, and payouts.
 

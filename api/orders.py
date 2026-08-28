@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from ..db import get_db
 from ..models import Order, Product
 from ..enums import OrderStatus
+from ..core.tenant import filter_by_tenant, get_current_tenant, set_tenant_on_instance
 
 router = APIRouter()
 
@@ -133,6 +134,9 @@ async def create_order(
         status=OrderStatus.PENDING
     )
 
+    # Set tenant_id from context if multi-tenant mode is active
+    set_tenant_on_instance(order)
+
     db.add(order)
     await db.commit()
     await db.refresh(order)
@@ -152,7 +156,7 @@ async def list_orders(
     db: AsyncSession = Depends(get_db)
 ):
     """List orders with filters and pagination"""
-    query = select(Order)
+    query = filter_by_tenant(select(Order), Order)
 
     # Apply filters
     if status:
@@ -167,7 +171,7 @@ async def list_orders(
         query = query.where(Order.created_at <= end_date)
 
     # Count total
-    count_query = select(Order.id)
+    count_query = filter_by_tenant(select(Order.id), Order)
     if status:
         count_query = count_query.where(Order.status == status)
     if platform:
