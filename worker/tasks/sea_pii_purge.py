@@ -16,8 +16,12 @@ from datetime import UTC, datetime
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from services.audit_helpers import record_audit
-from services.sea.pii_quarantine_service import purge_expired
+try:
+    from revenue_os.services.audit_helpers import record_audit
+    from revenue_os.services.sea.pii_quarantine_service import purge_expired
+except Exception:
+    from services.audit_helpers import record_audit
+    from services.sea.pii_quarantine_service import purge_expired
 
 logger = structlog.get_logger()
 

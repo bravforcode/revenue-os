@@ -91,6 +91,15 @@ def create_revenue_os_celery_app(settings) -> Celery:
             "revenue_os.worker.tasks.growth_digest",
             "revenue_os.worker.tasks.payout_csv_import",
             "revenue_os.worker.tasks.promptpay_dead_letter_retry",
+            # ── Phase 2 / Phase 3 (SEA Proof-to-Profit) ──
+            # sea_pii_purge: per-spec L229-239 PII quarantine sweep
+            # (Phase 0 add, beat binding added Phase 3 prep).
+            "revenue_os.worker.tasks.sea_pii_purge",
+            # sea_paid_diagnostic: Phase 2 paid-diagnostic consumer.
+            # Bind but NO beat_schedule entry (Phase 2 internal proof fires
+            # via the in-process DiagnosticQueue, not Celery). Phase 3+ may
+            # add a beat entry for daily margin recompute.
+            "revenue_os.worker.tasks.sea_paid_diagnostic",
         ],
 
         # Beat Schedule (24/7 Automation)
@@ -257,6 +266,19 @@ def create_revenue_os_celery_app(settings) -> Celery:
                 "schedule": 900.0,  # every 15 minutes
                 "options": {"queue": "default"},
             },
+
+            # ── Phase 2 / Phase 3 (SEA Proof-to-Profit) ──
+            # sea-pii-purge: hourly PII quarantine sweep (spec L229-239).
+            # Hard-delete expired rows + emit pii.purged audit events.
+            "sea-pii-purge": {
+                "task": "revenue_os.worker.tasks.sea_pii_purge",
+                "schedule": 3600.0,  # hourly
+                "options": {"queue": "default"},
+            },
+            # sea_paid_diagnostic is registered for Celery but is NOT in
+            # beat_schedule. Phase 2 fires via the in-process DiagnosticQueue
+            # from the API layer; Phase 3+ may add a daily beat entry for
+            # margin recompute (see KNOWN_DEBT.md "Phase 2 -> Phase 3").
         },
     })
 

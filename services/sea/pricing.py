@@ -206,8 +206,29 @@ def kill_switch_active(
     """True iff we have at least `min_samples` completed diagnostics AND the
     median margin is below `threshold`. Hard stop semantics per spec HR-15.
 
-    Empty / insufficient history: False (no kill). Phase 2 default = need
-    3+ completed diagnostics before kill decision.
+    **Why min_samples=3 (warm-up + noise filter)**
+
+    A single diagnostic's margin is noisy: a one-off prompt that used more
+    output tokens than the COST_TABLE estimate, a flaky external API call
+    that retried, or an unusually long labour session. With only 1-2 samples,
+    a transient spike would arm the kill switch and freeze the offer
+    pipeline. With 3 samples, the MEDIAN over the 3 absorbs a single outlier
+    (1 bad + 2 good -> median is the middle good value; offer stays open).
+    Two bad in a row (median = bad) still arms the switch.
+
+    This is the standard "warm-up + noise filter" pattern for SLO-style
+    signals: 3 is the smallest window that rejects 1-of-3 outliers while
+    still reacting to 2-of-3 sustained bad margins.
+
+    Empty / insufficient history: False (no kill). The first two paid
+    diagnostics are explicitly allowed to land at any margin without
+    triggering a hard stop. By the third diagnostic, a sustained bad margin
+    will arm the switch.
+
+    Phase 3+ tuning: if real customer data shows the 3-sample window is
+    too eager (kill false-positive) or too lazy (kill false-negative),
+    adjust `min_samples` here. The constant lives in one place on
+    purpose — changing it is a deliberate policy decision, not a hot fix.
     """
     if len(recent_margins_pct) < min_samples:
         return False
