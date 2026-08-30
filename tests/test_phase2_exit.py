@@ -70,14 +70,21 @@ def test_phase2_deliverables_present():
     assert callable(sea_paid_diagnostic)
 
 
-def test_phase2_audit_events_total_24():
-    """ALL_EVENTS = 20 (Phase 0) + 4 (Phase 2 diagnostic lifecycle)."""
+def test_phase2_audit_events_total_28():
+    """ALL_EVENTS = 20 (Phase 0) + 4 (Phase 2 diagnostic lifecycle) + 4
+    (Phase 4 agency write lifecycle)."""
     from revenue_os.core.sea.audit_chain import ALL_EVENTS
-    assert len(ALL_EVENTS) == 24
+    assert len(ALL_EVENTS) == 28
     # All 4 Phase 2 events present.
     for e in (
         "diagnostic.queued", "diagnostic.started",
         "diagnostic.completed", "diagnostic.failed",
+    ):
+        assert e in ALL_EVENTS
+    # All 4 Phase 4 events present.
+    for e in (
+        "write.requested", "write.approved",
+        "write.rejected", "write.executed",
     ):
         assert e in ALL_EVENTS
 

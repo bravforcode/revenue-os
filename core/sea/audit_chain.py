@@ -48,6 +48,12 @@ DIAGNOSTIC_STARTED: Final[str] = "diagnostic.started"
 DIAGNOSTIC_COMPLETED: Final[str] = "diagnostic.completed"
 DIAGNOSTIC_FAILED: Final[str] = "diagnostic.failed"
 
+# Phase 4: agency write lifecycle events
+WRITE_REQUESTED: Final[str] = "write.requested"
+WRITE_APPROVED: Final[str] = "write.approved"
+WRITE_REJECTED: Final[str] = "write.rejected"
+WRITE_EXECUTED: Final[str] = "write.executed"
+
 # Single registry so the test that checks "every event is used by at least one
 # service" can iterate.
 ALL_EVENTS: Final[tuple[str, ...]] = (
@@ -75,6 +81,10 @@ ALL_EVENTS: Final[tuple[str, ...]] = (
     DIAGNOSTIC_STARTED,
     DIAGNOSTIC_COMPLETED,
     DIAGNOSTIC_FAILED,
+    WRITE_REQUESTED,
+    WRITE_APPROVED,
+    WRITE_REJECTED,
+    WRITE_EXECUTED,
 )
 
 

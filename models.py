@@ -1515,3 +1515,82 @@ class FxRate(Base):
         UniqueConstraint("from_currency", "to_currency", "fx_observed_at", name="uq_fx_rate_obs"),
         Index("ix_fx_rate_pair", "from_currency", "to_currency"),
     )
+
+
+class WriteApproval(Base):
+    """Two-person approval nonce (spec L275-278).
+
+    The agency write flow is:
+      1. tenant_owner POSTs /api/sea/writes/preflight with action + payload
+         + approver_1 + approver_2. Service validates the two-person rule,
+         persists a WriteApproval row (24h expiry), returns the
+         approval_id.
+      2. tenant_owner POSTs /api/sea/writes/execute with the approval_id.
+         Service atomically consumes the approval (sets consumed_at) +
+         emits the audit event.
+      3. The actual write (e.g. Shopify product_price_draft) fires. In
+         Phase 4 the write is mocked (returns ok); Phase 5+ calls the
+         real adapter.
+
+    Why a separate table (vs an in-memory nonce store):
+      - The nonce must survive worker / API process restarts
+      - Concurrency: a single approval_id must be consumed exactly once
+        (consumed_at is the atomic guard)
+      - Audit: consumed_at + consumed_by leave a complete trail
+    """
+    __tablename__ = "revenue_os_write_approvals"
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    approval_id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    tenant_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    requester: Mapped[str] = mapped_column(String(64), nullable=False)
+    approver_1: Mapped[str] = mapped_column(String(64), nullable=False)
+    approver_2: Mapped[str] = mapped_column(String(64), nullable=False)
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    approved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    consumed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    consumed_by_action: Mapped[Optional[str]] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16), default="active", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('active','consumed','expired','revoked')",
+            name="ck_write_approval_status",
+        ),
+        Index("ix_write_approval_tenant", "tenant_id"),
+        Index("ix_write_approval_expires_at", "expires_at"),
+    )
+
+
+class WriteRequest(Base):
+    """A write action that was executed (or attempted) under an approval.
+
+    One approval_id may correspond to at most one WriteRequest
+    (executed) or one WriteRequest with status='rejected' (rejected
+    before execute). The request captures the resulting state of the
+    write for audit + replay.
+    """
+    __tablename__ = "revenue_os_write_requests"
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    approval_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)
+    result: Mapped[Optional[dict]] = mapped_column(JSONB)
+    rejected_reason: Mapped[Optional[str]] = mapped_column(Text)
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    requester: Mapped[str] = mapped_column(String(64), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending','executed','rejected','failed')",
+            name="ck_write_request_status",
+        ),
+        Index("ix_write_request_tenant", "tenant_id"),
+        Index("ix_write_request_status", "status"),
+    )

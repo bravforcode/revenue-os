@@ -12,31 +12,38 @@ from dotenv import load_dotenv
 load_dotenv()  # must run before any module reads DATABASE_URL / APP_ENV
 
 from fastapi import FastAPI  # noqa: E402
-
 from graxia.packages.revenue_os.api.analytics import router as analytics_router  # noqa: E402
-from graxia.packages.revenue_os.api.customers import router as customers_router  # noqa: E402
-from graxia.packages.revenue_os.api.orders import router as orders_router  # noqa: E402
-from graxia.packages.revenue_os.api.products import router as products_router  # noqa: E402
-from graxia.packages.revenue_os.api.webhooks import router as webhooks_router  # noqa: E402
-from graxia.services.revenue_os_api.routers.checkout import router as checkout_router  # noqa: E402
-from graxia.packages.revenue_os.api.line_oa import router as line_oa_router  # noqa: E402
-from graxia.packages.revenue_os.api.payout_csv import router as payout_csv_router  # noqa: E402
-from graxia.packages.revenue_os.api.promptpay import router as promptpay_router  # noqa: E402
-from graxia.packages.revenue_os.api.promptpay_callback import router as promptpay_callback_router  # noqa: E402
-from graxia.packages.revenue_os.api.telegram import router as telegram_router  # noqa: E402
-from graxia.packages.revenue_os.api.stripe_export import router as stripe_export_router  # noqa: E402
-from graxia.packages.revenue_os.api.dashboard import router as dashboard_router  # noqa: E402
-from graxia.packages.revenue_os.api.dead_letter import router as dead_letter_router  # noqa: E402
+from graxia.packages.revenue_os.api.apikeys import router as apikeys_router  # noqa: E402
+from graxia.packages.revenue_os.api.audit_log import router as audit_router  # noqa: E402
 from graxia.packages.revenue_os.api.auth import router as auth_router  # noqa: E402
 from graxia.packages.revenue_os.api.campaigns import router as campaigns_router  # noqa: E402
-from graxia.packages.revenue_os.api.subscriptions import router as subscriptions_router  # noqa: E402
-from graxia.packages.revenue_os.api.audit_log import router as audit_router  # noqa: E402
-from graxia.packages.revenue_os.api.suppliers import router as suppliers_router  # noqa: E402
-from graxia.packages.revenue_os.api.webhook_logs import router as webhook_logs_router  # noqa: E402
+from graxia.packages.revenue_os.api.customers import router as customers_router  # noqa: E402
+from graxia.packages.revenue_os.api.dashboard import router as dashboard_router  # noqa: E402
+from graxia.packages.revenue_os.api.dead_letter import router as dead_letter_router  # noqa: E402
 from graxia.packages.revenue_os.api.health import router as health_router  # noqa: E402
+from graxia.packages.revenue_os.api.line_oa import router as line_oa_router  # noqa: E402
 from graxia.packages.revenue_os.api.oauth2 import router as oauth2_router  # noqa: E402
-from graxia.packages.revenue_os.api.apikeys import router as apikeys_router  # noqa: E402
-from graxia.packages.revenue_os.api.websocket import router as ws_router, stats_router as ws_stats_router  # noqa: E402
+from graxia.packages.revenue_os.api.orders import router as orders_router  # noqa: E402
+from graxia.packages.revenue_os.api.payout_csv import router as payout_csv_router  # noqa: E402
+from graxia.packages.revenue_os.api.products import router as products_router  # noqa: E402
+from graxia.packages.revenue_os.api.promptpay import router as promptpay_router  # noqa: E402
+from graxia.packages.revenue_os.api.promptpay_callback import (
+    router as promptpay_callback_router,  # noqa: E402
+)
+from graxia.packages.revenue_os.api.stripe_export import (
+    router as stripe_export_router,  # noqa: E402
+)
+from graxia.packages.revenue_os.api.subscriptions import (
+    router as subscriptions_router,  # noqa: E402
+)
+from graxia.packages.revenue_os.api.suppliers import router as suppliers_router  # noqa: E402
+from graxia.packages.revenue_os.api.telegram import router as telegram_router  # noqa: E402
+from graxia.packages.revenue_os.api.webhook_logs import router as webhook_logs_router  # noqa: E402
+from graxia.packages.revenue_os.api.webhooks import router as webhooks_router  # noqa: E402
+from graxia.packages.revenue_os.api.websocket import router as ws_router  # noqa: E402
+from graxia.packages.revenue_os.api.websocket import stats_router as ws_stats_router
+
+from graxia.services.revenue_os_api.routers.checkout import router as checkout_router  # noqa: E402
 
 
 def create_app() -> FastAPI:
@@ -97,6 +104,24 @@ def create_app() -> FastAPI:
 
     # ── Health & Monitoring ────────────────────────────────────────────────
     app.include_router(health_router, tags=["health"])
+
+    # Graxia SEA Proof-to-Profit (Phase 3+4)
+    # Sub-routers use prefix="/diagnostics" and "/writes"; the /api/sea
+    # mount below concatenates to /api/sea/diagnostics and /api/sea/writes.
+    # NO try/except: a failed import = the SEA surface is unreachable;
+    # silently skipping the mount would hide that. Let it fail loudly.
+    from graxia.packages.revenue_os.api.sea.diagnostics import (
+        router as sea_diagnostics_router,
+    )
+    from graxia.packages.revenue_os.api.sea.writes import (
+        router as sea_writes_router,
+    )
+    app.include_router(
+        sea_diagnostics_router, prefix="/api/sea", tags=["sea-diagnostics"]
+    )
+    app.include_router(
+        sea_writes_router, prefix="/api/sea", tags=["sea-writes"]
+    )
 
     @app.get("/health")
     async def health():

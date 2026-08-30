@@ -16,58 +16,57 @@ defense (spec L266-269). Layers 2 + 3 are in services and DB role.
 """
 from __future__ import annotations
 
-import os
 import uuid
-from datetime import datetime, timezone
-from decimal import Decimal
-from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 try:
-    from revenue_os.core.sea.audit_chain import (
-        DIAGNOSTIC_QUEUED,
-    )
     from revenue_os.core.sea.stage_gate import (
-        StageGateMissing,
         StageGateExpired,
-        StageGateScopeDenied,
+        StageGateMissing,
     )
     from revenue_os.db import get_db
-    from revenue_os.schemas_pkg.sea_proof_to_profit import Decision
-    from revenue_os.services.audit_helpers import record_audit
     from revenue_os.services.sea.diagnostic_queue import (
         DiagnosticQueue,
-        EnqueueResult,
     )
 except Exception:
-    from core.sea.audit_chain import DIAGNOSTIC_QUEUED
     from core.sea.stage_gate import (
-        StageGateMissing,
         StageGateExpired,
-        StageGateScopeDenied,
+        StageGateMissing,
     )
     from db import get_db
-    from schemas_pkg.sea_proof_to_profit import Decision
-    from services.audit_helpers import record_audit
     from services.sea.diagnostic_queue import (
         DiagnosticQueue,
-        EnqueueResult,
     )
 
 
-router = APIRouter(prefix="/api/sea/diagnostics", tags=["sea-diagnostics"])
+# Note: the diagnostic router is mounted under "/api/sea" by api/main.py
+# (see app.include_router). We deliberately do NOT set a prefix here so
+# the effective path is /api/sea/diagnostics/... and NOT
+# /api/sea/api/sea/diagnostics/... (the previous version had this bug;
+# see commit history).
+router = APIRouter(prefix="/diagnostics", tags=["sea-diagnostics"])
 
 
-# ── Phase 3 stub: tenant resolution ──────────────────────────────────────
+# ── Tenant resolution ───────────────────────────────────────────────────
 
 
 async def get_sea_tenant() -> dict:
-    """Phase 3 stub. Returns a single hardcoded tenant so the API surface
-    is testable without real OAuth. Phase 4+ replaces with
-    `get_current_user` from api/deps.py."""
+    """Phase 4 stub. Returns a single hardcoded tenant so the API surface
+    is testable without real OAuth.
+
+    Phase 5+ replacement (NOT in Phase 4 commit):
+      - Depends on api.deps.get_current_user for the JWT identity
+      - Calls services.auth_service.get_tenant_for_user(user_id) to
+        resolve the tenant from the server-side membership table
+      - Returns the resolved tenant dict
+    The replacement is deferred because importing api.deps from api/sea/
+    triggers a 3-level relative import (`from ..services.auth_service`)
+    that fails in pytest collection. Phase 5+ will add the import
+    workaround (e.g. moving api.deps to revenue_os.deps or adjusting
+    the relative path)."""
     return {
         "tenant_id": "t-internal-proof",
         "tenant_name": "Internal Proof Tenant",
@@ -116,16 +115,16 @@ class DiagnosticEnqueueResponse(BaseModel):
 class DiagnosticStatusResponse(BaseModel):
     batch_id: str
     status: str  # pending | completed | already_completed
-    margin_thb: Optional[str] = None
-    margin_pct: Optional[str] = None
+    margin_thb: str | None = None
+    margin_pct: str | None = None
     kill_signal: bool = False
-    decision: Optional[str] = None  # go | pause | gather_data | blocked
+    decision: str | None = None  # go | pause | gather_data | blocked
 
 
 # ── Module-level singleton (Phase 3 in-process) ──────────────────────────
 
 
-_queue_singleton: Optional[DiagnosticQueue] = None
+_queue_singleton: DiagnosticQueue | None = None
 
 
 def get_queue() -> DiagnosticQueue:
