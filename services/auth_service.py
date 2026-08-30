@@ -112,7 +112,9 @@ class TokenPayload(BaseModel):
 # ── Password hashing ────────────────────────────────────────────────────────
 
 def hash_password(password: str) -> str:
-    """Hash password with bcrypt."""
+    """Hash password with bcrypt. Enforces max 72 bytes."""
+    if len(password.encode("utf-8")) > 72:
+        raise ValueError("Password must be 72 bytes or fewer (bcrypt limitation)")
     return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
 
 
@@ -172,6 +174,78 @@ def create_token_pair(user_id: str, email: str, role: str) -> dict:
         "token_type": "bearer",
         "expires_in": ACCESS_TOKEN_EXPIRE_MINUTES * 60,
     }
+
+
+
+# ── Token denylist (revocation) ─────────────────────────────────────────────
+# In-memory TTL cache + DB-backed persistence.
+# For production scale: swap in-memory cache for Redis.
+
+import time as _time
+_denylist_cache: dict[str, float] = {}  # jti -> expires_at_epoch
+_DENYLIST_SWEEP_INTERVAL = 60  # seconds between cache sweeps
+_last_sweep: float = 0.0
+
+
+def _sweep_denylist_cache() -> None:
+    global _last_sweep
+    now = _time.time()
+    if now - _last_sweep < _DENYLIST_SWEEP_INTERVAL:
+        return
+    _last_sweep = now
+    expired = [jti for jti, exp in _denylist_cache.items() if exp < now]
+    for jti in expired:
+        del _denylist_cache[jti]
+
+
+async def is_token_revoked(jti: str) -> bool:
+    _sweep_denylist_cache()
+    if jti in _denylist_cache:
+        if _denylist_cache[jti] > _time.time():
+            return True
+        else:
+            del _denylist_cache[jti]
+            return False
+    from ..models import TokenRevocation
+    from ..db import get_db_session
+    from datetime import datetime as _dt, timezone as _tz
+    async with get_db_session() as session:
+        from sqlalchemy import select
+        result = await session.execute(
+            select(TokenRevocation).where(
+                TokenRevocation.jti == jti,
+                TokenRevocation.expires_at > _dt.now(_tz.utc),
+            )
+        )
+        revoked = result.scalar_one_or_none() is not None
+    if revoked:
+        _denylist_cache[jti] = _time.time() + 300
+    return revoked
+
+
+async def revoke_token_jti(jti: str, user_id=None, reason="logout", expires_at=None):
+    from ..models import TokenRevocation
+    from ..db import get_db_session
+    if expires_at is None:
+        from datetime import timezone as _tz
+        expires_at = datetime.now(_tz.utc) + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
+    async with get_db_session() as session:
+        session.add(TokenRevocation(jti=jti, user_id=user_id, reason=reason, expires_at=expires_at))
+        await session.commit()
+    _denylist_cache[jti] = expires_at.timestamp() if hasattr(expires_at, 'timestamp') else _time.time() + 300
+
+
+async def cleanup_expired_revocations() -> int:
+    from ..models import TokenRevocation
+    from ..db import get_db_session
+    from sqlalchemy import delete
+    from datetime import datetime as _dt, timezone as _tz
+    async with get_db_session() as session:
+        result = await session.execute(
+            delete(TokenRevocation).where(TokenRevocation.expires_at < _dt.now(_tz.utc))
+        )
+        await session.commit()
+        return result.rowcount
 
 
 # ── Role checking ───────────────────────────────────────────────────────────
@@ -316,7 +390,10 @@ async def refresh_access_token(refresh_token: str) -> Optional[dict]:
     payload = decode_token(refresh_token)
     if not payload or payload.get("type") != "refresh":
         return None
+    if await is_token_revoked(payload.get("jti", "")):
+        return None
     user = await get_user_by_id(payload["sub"])
     if not user or not user.get("is_active"):
         return None
+    await revoke_token_jti(payload["jti"], user_id=payload["sub"], reason="refresh_used")
     return create_token_pair(user["id"], user["email"], user["role"])

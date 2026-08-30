@@ -29,6 +29,24 @@ from .enums import (
 
 
 # ══════════════════════════════════════════════════════════════════
+# AUTH MODELS - JWT Token Denylist
+
+class TokenRevocation(Base):
+    """JWT token denylist - tracks revoked JTIs for logout/kill-switch."""
+    __tablename__ = "revenue_os_token_revocations"
+    __table_args__ = (
+        UniqueConstraint("jti", name="uq_token_revocation_jti"),
+        Index("ix_token_revocation_expires_at", "expires_at"),
+    )
+
+    id = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    jti = mapped_column(String(36), nullable=False)
+    user_id = mapped_column(String(64), nullable=True)
+    reason = mapped_column(String(50), default="logout")
+    revoked_at = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at = mapped_column(DateTime(timezone=True))
+
+
 # FINANCIAL CORE MODELS
 # ══════════════════════════════════════════════════════════════════
 

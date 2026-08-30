@@ -7,12 +7,19 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, EmailStr
 from typing import Optional
 
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from datetime import datetime, timezone
+from pydantic import BaseModel, EmailStr
+from typing import Optional
+
 from ..services.auth_service import (
     UserCreate, UserLogin, TokenResponse,
     create_user, authenticate_user, get_user_by_id,
     list_users, update_user_role, deactivate_user,
-    refresh_access_token, decode_token, has_role, UserRole,
+    refresh_access_token, decode_token, revoke_token_jti,
+    cleanup_expired_revocations, has_role, UserRole,
 )
+from .deps import get_current_user, require_role
 from .deps import get_current_user, require_role
 
 router = APIRouter(tags=["auth"])
@@ -104,3 +111,41 @@ async def deactivate(
     if not ok:
         raise HTTPException(status_code=404, detail="User not found")
     return {"status": "deactivated"}
+
+
+@router.post("/logout")
+async def logout(request: Request, current_user=Depends(get_current_user)):
+    """Logout: revoke current access token via DB denylist.
+    Accepts Bearer token from Authorization header or refresh_token in body.
+    """
+    auth_header = request.headers.get("authorization", "")
+    if auth_header.startswith("Bearer "):
+        token = auth_header[7:]
+        payload = decode_token(token)
+        if payload and payload.get("jti"):
+            exp = datetime.fromtimestamp(payload["exp"], tz=timezone.utc)
+            await revoke_token_jti(
+                jti=payload["jti"], user_id=payload.get("sub"),
+                reason="logout", expires_at=exp,
+            )
+    try:
+        body = await request.json()
+        refresh = body.get("refresh_token") if isinstance(body, dict) else None
+        if refresh:
+            payload = decode_token(refresh)
+            if payload and payload.get("jti"):
+                exp = datetime.fromtimestamp(payload["exp"], tz=timezone.utc)
+                await revoke_token_jti(
+                    jti=payload["jti"], user_id=payload.get("sub"),
+                    reason="logout", expires_at=exp,
+                )
+    except Exception:
+        pass
+    return {"status": "logged_out"}
+
+
+@router.post("/cleanup-tokens")
+async def cleanup_tokens(_admin=Depends(require_role("admin"))):
+    """Admin: cleanup expired token revocations from DB."""
+    deleted = await cleanup_expired_revocations()
+    return {"status": "ok", "deleted": deleted}
