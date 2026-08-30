@@ -24,6 +24,8 @@ import pytest
 # ── Infrastructure checks ──────────────────────────────────────────────────
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379")
+# Ensure env var is set for ConnectionManager._ensure_redis()
+os.environ["REDIS_URL"] = REDIS_URL
 DATABASE_URL = os.getenv("DATABASE_URL", "postgresql+asyncpg://graxia:graxia@localhost:5432/graxia_dev")
 
 
@@ -400,8 +402,8 @@ class TestMultiWorkerPubSub:
         # Force Redis connection + start subscriber
         await manager._ensure_redis()
         await manager._start_subscriber()
-        # Give subscriber time to fully subscribe
-        await asyncio.sleep(0.3)
+        # Give subscriber time to fully subscribe (subscribe ack from Redis server)
+        await asyncio.sleep(1.0)
 
         # Manually publish to Redis (simulating another worker)
         r = aioredis.from_url(REDIS_URL, decode_responses=True)
@@ -417,7 +419,10 @@ class TestMultiWorkerPubSub:
         await r.publish(f"{REDIS_WS_PREFIX}orders", payload)
 
         # Give subscriber time to process
-        await asyncio.sleep(1.0)
+        for _ in range(10):
+            await asyncio.sleep(0.5)
+            if len(received) >= 1:
+                break
 
         # The ConnectionManager's own subscriber should have picked it up
         # and delivered to our local connection
@@ -449,7 +454,7 @@ class TestMultiWorkerPubSub:
         await manager.connect(ws, user_id="dedup_user", channels=["orders"])
         await manager._ensure_redis()
         await manager._start_subscriber()
-        await asyncio.sleep(0.3)
+        await asyncio.sleep(1.0)
 
         # Broadcast locally (which also publishes to Redis)
         await manager.broadcast("orders", {"type": "order.local"})
@@ -466,7 +471,7 @@ class TestMultiWorkerPubSub:
             "_source_node": manager._node_id,  # Same node!
         })
         await r.publish(f"{REDIS_WS_PREFIX}orders", payload)
-        await asyncio.sleep(1.0)
+        await asyncio.sleep(2.0)
 
         # Should still be 1 — self-messages are deduped
         assert len(received) == 1, "Self-messages should be deduped"
@@ -508,13 +513,16 @@ class TestMultiWorkerPubSub:
         await manager_a._start_subscriber()
         await manager_b._ensure_redis()
         await manager_b._start_subscriber()
-        await asyncio.sleep(0.3)  # Give subscribers time to fully subscribe
+        await asyncio.sleep(1.5)  # Give subscribers time to fully subscribe
 
         # Manager A broadcasts (publishes to Redis)
         await manager_a.broadcast("orders", {"type": "from_worker_a"})
 
         # Give time for Redis roundtrip
-        await asyncio.sleep(1.0)
+        for _ in range(10):
+            await asyncio.sleep(0.5)
+            if len(received_b) >= 1:
+                break
 
         # Manager B should have received the message
         assert len(received_b) >= 1, "Worker B should receive Worker A's message"
@@ -535,6 +543,16 @@ class TestMultiWorkerPubSub:
 
 class TestOAuth2RealDB:
     """Verify OAuth2 client registration persists to PostgreSQL."""
+
+    def setup_method(self):
+        """Reset DB session pool between tests to avoid stale event loop connections."""
+        import asyncio
+        from graxia.packages.revenue_os.db import reset_db
+        try:
+            loop = asyncio.get_running_loop()
+            loop.run_until_complete(reset_db())
+        except RuntimeError:
+            asyncio.run(reset_db())
 
     def _make_app(self):
         from fastapi import FastAPI

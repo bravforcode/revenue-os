@@ -25,6 +25,10 @@ dependencies = [
     "stripe>=8.0",
     "qrcode>=8.2",
     "slowapi>=0.1.10",
+    "bcrypt>=5.0.0",
+    "pyjwt>=2.13.0",
+    "python-multipart>=0.0.32",
+    "pillow>=12.3.0",
 ]
 
 [project.optional-dependencies]

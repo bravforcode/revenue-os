@@ -122,6 +122,14 @@ except ImportError as e:
         _get_engine()
         return _AsyncSessionLocal
 
+    async def reset_db():
+        """Dispose engine and clear session cache. Use in tests between TestClient calls."""
+        global _engine, _AsyncSessionLocal
+        if _engine is not None:
+            await _engine.dispose()
+            _engine = None
+            _AsyncSessionLocal = None
+
 
     @asynccontextmanager
     async def get_db_session() -> AsyncGenerator[AsyncSession, None]:
