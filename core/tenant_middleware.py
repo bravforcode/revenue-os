@@ -14,8 +14,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 
-from .tenant import set_current_tenant, TenantContext
-from ..services.auth_service import decode_token
+# Top-level imports intentionally omitted — re-imported in dispatch() for lazy loading
 
 
 class TenantMiddleware(BaseHTTPMiddleware):
