@@ -1,5 +1,22 @@
 """Shopify channel adapter — HMAC webhooks, rate-limit-aware client, idempotent
-order import, product sync, fulfillment push, reconciliation."""
+order import, product sync, fulfillment push, reconciliation.
+
+DEPRECATED for new code: use ``channels/sea_shopify.py`` for the read-only
+SEA pilot. This adapter includes write methods (push_fulfillment) that
+violate spec L266-269 (pilot mode is read-only). It is kept for backward
+compatibility with the existing ``worker/tasks/shopify_sync.py`` and
+``tests/test_shopify_*.py`` until Phase 4 retires it.
+
+Spec L272-273 read scopes are exposed by ``channels/sea_shopify.py``:
+  - shopify.orders.read
+  - shopify.products.read
+  - shopify.inventory.read
+  - shopify.shipping.read
+
+Stage 3 write actions (per spec L275-278) go through a separate
+allowlist + 2-person approval gate — see ``services/sea/write_scopes.py``
+in Phase 3+.
+"""
 from __future__ import annotations
 
 import hashlib

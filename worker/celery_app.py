@@ -268,11 +268,14 @@ def create_revenue_os_celery_app(settings) -> Celery:
             },
 
             # ── Phase 2 / Phase 3 (SEA Proof-to-Profit) ──
-            # sea-pii-purge: hourly PII quarantine sweep (spec L229-239).
+            # sea-pii-purge: daily PII quarantine sweep (spec L229-239).
             # Hard-delete expired rows + emit pii.purged audit events.
+            # Cadence: 14d/30d retention (spec L235) means hourly would be
+            # 99% no-op. Daily at 03:07 UTC (off-peak + randomized minute
+            # to avoid thundering-herd if multiple workers boot together).
             "sea-pii-purge": {
                 "task": "revenue_os.worker.tasks.sea_pii_purge",
-                "schedule": 3600.0,  # hourly
+                "schedule": crontab(hour=3, minute=7),  # daily 03:07 UTC
                 "options": {"queue": "default"},
             },
             # sea_paid_diagnostic is registered for Celery but is NOT in
