@@ -55,6 +55,12 @@ class BaseSignedClient:
         signed = self._sign(method, path, params, kw.get("json"))
         params.update(signed)
         kw["params"] = params
+        # If _sign produced a compact body, send as raw content to match signature
+        import json as _json_mod
+        if kw.get("json") is not None and method != "GET":
+            raw_body = _json_mod.dumps(kw["json"], separators=(",", ":"))
+            kw["content"] = raw_body.encode()
+            kw.pop("json", None)
         if self._extra_headers:
             kw["headers"] = {**(kw.get("headers") or {}), **self._extra_headers}
         for attempt in range(1, MAX_ATTEMPTS + 1):

@@ -1,3 +1,4 @@
+import json
 """Listing sync tests — real sync_products per adapter (sandbox shape),
 listing ids persisted on ChannelInventory, sync_listings wiring."""
 import pytest
@@ -66,8 +67,8 @@ async def test_shopee_sync_products_adds_and_persists_item_id(db_session: AsyncS
         pushed = await adapter.sync_products(db_session, [product])
     assert pushed == 1
     assert seen["path"] == "/api/v2/product/add_item"
-    assert '"item_name":"Test Product"' in seen["body"]
-    assert '"stock":0' in seen["body"]
+    assert json.loads(seen["body"])["item_name"] == "Test Product"
+    assert json.loads(seen["body"])["stock"] == 0
     inv = await db_session.get(ChannelInventory, (ChannelType.SHOPEE, product.id))
     assert inv is not None and inv.listing_id == "999888"
 
@@ -91,8 +92,8 @@ async def test_shopee_sync_products_updates_when_listed(db_session: AsyncSession
         adapter = ShopeeAdapter(config={"mode": "sandbox"}, http_client=client)
         await adapter.sync_products(db_session, [product])
     assert seen["path"] == "/api/v2/product/update_item"
-    assert '"item_id":"item1"' in seen["body"]
-    assert '"stock":7' in seen["body"]
+    assert json.loads(seen["body"])["item_id"] == "item1"
+    assert json.loads(seen["body"])["stock"] == 7
 
 
 # ── Lazada ───────────────────────────────────────────────────────────────────
@@ -114,7 +115,8 @@ async def test_lazada_sync_products_creates(db_session: AsyncSession, monkeypatc
         pushed = await adapter.sync_products(db_session, [product])
     assert pushed == 1
     assert seen["path"] == "/product/create"
-    assert '"name":"Test Product"' in seen["body"]
+    body = json.loads(seen["body"])
+    assert body["request"]["product"]["name"] == "Test Product"
     inv = await db_session.get(ChannelInventory, (ChannelType.LAZADA, product.id))
     assert inv.listing_id == "laz-item-1"
 
@@ -138,7 +140,8 @@ async def test_tiktok_sync_products_creates(db_session: AsyncSession, monkeypatc
         pushed = await adapter.sync_products(db_session, [product])
     assert pushed == 1
     assert seen["path"] == "/api/product/create"
-    assert '"currency_code":"THB"' in seen["body"]
+    body = json.loads(seen["body"])
+    assert body["price"]["currency_code"] == "THB"
     inv = await db_session.get(ChannelInventory, (ChannelType.TIKTOK_SHOP, product.id))
     assert inv.listing_id == "tt-prod-1"
 
@@ -175,7 +178,7 @@ async def test_amazon_sync_products_patches_skus_only(db_session: AsyncSession, 
     assert pushed == 1  # unlisted product skipped (no SKU mapping)
     assert seen["method"] == "PATCH"
     assert seen["path"] == "/listings/2021-08-01/items/seller1/SKU-1"
-    assert '"productType":"GENERIC"' in seen["body"]
+    assert json.loads(seen["body"])["productType"] == "GENERIC"
 
 
 @pytest.mark.asyncio
@@ -194,7 +197,7 @@ async def test_shopee_sync_applies_price_multiplier(db_session: AsyncSession, mo
                                 http_client=client)
         await adapter.sync_products(db_session, [product])
     # 19990 cents * 1.1 = 219.89
-    assert '"original_price":"219.89"' in seen["body"]
+    assert json.loads(seen["body"])["original_price"] == "219.89"
 
 
 # ── sync_listings wiring ─────────────────────────────────────────────────────

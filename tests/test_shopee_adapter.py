@@ -244,7 +244,7 @@ async def test_push_fulfillment_posts_ship_order(monkeypatch):
         adapter = ShopeeAdapter(config={"mode": "sandbox"}, http_client=client)
         order = type("O", (), {"metadata_": {"order_sn": "s1"}})()
         await adapter.push_fulfillment(order, tracking="TRACK123")
-    assert '"order_sn":"s1"' in seen["json"]
+    import json as _json; assert _json.loads(seen["json"])["order_sn"] == "s1"
     assert '"package_number":"TRACK123"' in seen["json"]
 
 

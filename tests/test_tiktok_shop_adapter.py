@@ -247,7 +247,7 @@ async def test_push_fulfillment_posts_ship(monkeypatch):
         order = type("O", (), {"metadata_": {"order_id": "tt_1001"}})()
         await adapter.push_fulfillment(order, tracking="TRK-9")
     assert seen["path"] == "/api/fulfillment/ship"
-    assert '"tracking_number":"TRK-9"' in seen["json"]
+    import json as _json; assert _json.loads(seen["json"])["tracking_number"] == "TRK-9"
 
 
 @pytest.mark.asyncio
