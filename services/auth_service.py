@@ -177,40 +177,66 @@ def create_token_pair(user_id: str, email: str, role: str) -> dict:
 
 
 
-# ── Token denylist (revocation) ─────────────────────────────────────────────
-# In-memory TTL cache + DB-backed persistence.
-# For production scale: swap in-memory cache for Redis.
+# -- Token denylist (revocation) --
+# Redis-backed denylist for multi-worker safety.
+# Falls back to DB-only when Redis is unavailable.
 
 import time as _time
-_denylist_cache: dict[str, float] = {}  # jti -> expires_at_epoch
-_DENYLIST_SWEEP_INTERVAL = 60  # seconds between cache sweeps
-_last_sweep: float = 0.0
+import logging as _log
+
+_denylist_logger = _log.getLogger(__name__ + '.denylist')
+
+# Redis client (lazy init, optional)
+_redis_client = None
+_redis_healthy = True
 
 
-def _sweep_denylist_cache() -> None:
-    global _last_sweep
-    now = _time.time()
-    if now - _last_sweep < _DENYLIST_SWEEP_INTERVAL:
-        return
-    _last_sweep = now
-    expired = [jti for jti, exp in _denylist_cache.items() if exp < now]
-    for jti in expired:
-        del _denylist_cache[jti]
+async def _get_redis():
+    global _redis_client, _redis_healthy
+    if _redis_client is not None:
+        return _redis_client
+    if not _redis_healthy:
+        return None
+    try:
+        import redis.asyncio as aioredis
+        redis_url = os.getenv('REDIS_URL')
+        if not redis_url:
+            _redis_healthy = False
+            _denylist_logger.debug('No REDIS_URL set, denylist will use DB only')
+            return None
+        _redis_client = aioredis.from_url(
+            redis_url, decode_responses=True,
+            socket_connect_timeout=2, socket_timeout=2,
+        )
+        await _redis_client.ping()
+        _denylist_logger.info('Denylist Redis connected: %s', redis_url)
+        return _redis_client
+    except Exception as exc:
+        _denylist_logger.warning('Denylist Redis unavailable: %s', exc)
+        _redis_client = None
+        _redis_healthy = False
+        return None
 
 
-async def is_token_revoked(jti: str) -> bool:
-    _sweep_denylist_cache()
-    if jti in _denylist_cache:
-        if _denylist_cache[jti] > _time.time():
-            return True
-        else:
-            del _denylist_cache[jti]
-            return False
+async def is_token_revoked(jti):
+    # Fast path: Redis
+    r = await _get_redis()
+    if r is not None:
+        try:
+            val = await r.get(f'revoke:{jti}')
+            if val is not None:
+                return True
+            neg = await r.get(f'revoke_ok:{jti}')
+            if neg is not None:
+                return False
+        except Exception:
+            pass
+
+    # Slow path: DB
     from ..models import TokenRevocation
     from ..db import get_db_session
     from datetime import datetime as _dt, timezone as _tz
     async with get_db_session() as session:
-        from sqlalchemy import select
         result = await session.execute(
             select(TokenRevocation).where(
                 TokenRevocation.jti == jti,
@@ -218,12 +244,19 @@ async def is_token_revoked(jti: str) -> bool:
             )
         )
         revoked = result.scalar_one_or_none() is not None
-    if revoked:
-        _denylist_cache[jti] = _time.time() + 300
+
+    if r is not None:
+        try:
+            if revoked:
+                await r.setex(f'revoke:{jti}', 300, '1')
+            else:
+                await r.setex(f'revoke_ok:{jti}', 60, '1')
+        except Exception:
+            pass
     return revoked
 
 
-async def revoke_token_jti(jti: str, user_id=None, reason="logout", expires_at=None):
+async def revoke_token_jti(jti, user_id=None, reason='logout', expires_at=None):
     from ..models import TokenRevocation
     from ..db import get_db_session
     if expires_at is None:
@@ -232,10 +265,23 @@ async def revoke_token_jti(jti: str, user_id=None, reason="logout", expires_at=N
     async with get_db_session() as session:
         session.add(TokenRevocation(jti=jti, user_id=user_id, reason=reason, expires_at=expires_at))
         await session.commit()
-    _denylist_cache[jti] = expires_at.timestamp() if hasattr(expires_at, 'timestamp') else _time.time() + 300
+
+    r = await _get_redis()
+    if r is not None:
+        try:
+            ttl = max(1, int((expires_at - datetime.now(timezone.utc)).total_seconds()))
+            await r.setex(f'revoke:{jti}', min(ttl, 86400), '1')
+            await r.delete(f'revoke_ok:{jti}')
+        except Exception:
+            pass
 
 
-async def cleanup_expired_revocations() -> int:
+
+# ── Role checking ───────────────────────────────────────────────────────────
+
+
+async def cleanup_expired_revocations():
+    """Delete expired TokenRevocation rows. Returns count deleted."""
     from ..models import TokenRevocation
     from ..db import get_db_session
     from sqlalchemy import delete
@@ -246,10 +292,6 @@ async def cleanup_expired_revocations() -> int:
         )
         await session.commit()
         return result.rowcount
-
-
-# ── Role checking ───────────────────────────────────────────────────────────
-
 def has_role(user_role: str, required_role: str) -> bool:
     """Check if user_role >= required_role in hierarchy."""
     return ROLE_HIERARCHY.get(user_role, 0) >= ROLE_HIERARCHY.get(required_role, 0)

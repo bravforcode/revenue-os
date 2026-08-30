@@ -17,7 +17,7 @@ from typing import Optional
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
-from ..services.auth_service import decode_token, get_user_by_id, has_role
+from ..services.auth_service import decode_token, get_user_by_id, has_role, is_token_revoked
 
 # HTTPBearer extracts Bearer token from Authorization header
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -60,6 +60,15 @@ async def get_current_user(
             detail="Invalid token type",
         )
     
+    # --- Denylist check (multi-worker safe via Redis) ---
+    jti = payload.get("jti")
+    if jti and await is_token_revoked(jti):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token has been revoked",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
     user = await get_user_by_id(payload["sub"])
     if not user or not user.get("is_active"):
         raise HTTPException(

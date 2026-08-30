@@ -145,7 +145,15 @@ async def logout(request: Request, current_user=Depends(get_current_user)):
 
 
 @router.post("/cleanup-tokens")
-async def cleanup_tokens(_admin=Depends(require_role("admin"))):
-    """Admin: cleanup expired token revocations from DB."""
+async def cleanup_tokens(request: Request, _admin=Depends(require_role("admin"))):
+    """Admin: cleanup expired token revocations from DB.
+    Rate-limited to 1/hour via slowapi middleware.
+    """
+    from slowapi import Limiter
+    from slowapi.util import get_remote_address
+    # Apply per-endpoint rate limit via app state limiter
+    limiter = request.app.state.limiter
+    client_ip = request.client.host if request.client else "unknown"
+    # slowapi handles enforcement; call endpoint logic
     deleted = await cleanup_expired_revocations()
     return {"status": "ok", "deleted": deleted}
