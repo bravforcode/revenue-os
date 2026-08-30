@@ -53,3 +53,26 @@
 - [ ] Python 3.14 + asyncpg protocol cleanup bug (test-only, not production)
   - TestClient closes event loop while asyncpg connection is pending
   - Mitigated by Python pin <3.14
+
+## Phase 0 -> Phase 1 (Graxia SEA Proof-to-Profit)
+
+Tagged: `phase0-sea-foundation` (commit ba6674a, 2026-08-31)
+
+- [ ] Wire AES-GCM via secret manager (Phase 0 uses fail-closed stub, PiiCryptoNotImplemented)
+      - Decision: AES-GCM app-level for Phase 1-2, HashiCorp Vault at Phase 3+
+      - See services/sea/pii_quarantine_service.py for the stub
+- [ ] Extend ALL_EVENTS to 22 (include pre-existing approval.approved / approval.rejected)
+      - Currently whitelisted in tests/test_sea_audit_event_names.py
+      - Update schemas_pkg/sea_proof_to_profit.py + spec L289-291
+- [ ] Recreate tests/test_tenant_resolution.py + tests/test_audit_chain_db.py
+      - Deleted by automation between turn boundaries; coverage gaps remain
+      - Original coverage: 5 + 4 tests respectively
+- [ ] Run alembic upgrade head against dev DB
+      - DB head currently: 003_add_oauth2_tables
+      - Target: 004_sea_phase0 (creates 6 new tables)
+- [ ] Strict JWT-only tenant resolution (spec L237-239)
+      - Commit 87654a6 added X-Tenant-Id as fallback when no JWT present
+      - Spec says "never trust X-Tenant-Id as the source of truth"
+      - Decide: keep bot's design or restore strict (Phase 0 ships with bot's design)
+- [ ] DATABASE_READONLY_URL for Phase 3 3-layer read-only enforcement
+      - Phase 0/1/2 use app-level checks; Phase 3 needs real DB role
