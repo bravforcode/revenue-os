@@ -12,7 +12,9 @@ Endpoints:
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response, status
+import json
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, EmailStr
 from typing import Optional
@@ -32,9 +34,16 @@ from ..services.oauth2_service import (
     store_pending_consent,
     validate_authorization_request,
     validate_client,
+    # DB-backed async helpers
+    db_register_client,
+    db_list_clients,
+    db_validate_client,
+    db_revoke_token,
+    db_is_token_revoked,
 )
 from ..services.auth_service import authenticate_user, _users_db, decode_token
 from .deps import get_current_user
+from ..db import get_db_session
 
 router = APIRouter(prefix="/oauth", tags=["oauth2"])
 
@@ -200,7 +209,7 @@ async def oauth_token(body: TokenRequest):
         )
 
     return Response(
-        content=__import__("json").dumps(tokens),
+        content=json.dumps(tokens),
         media_type="application/json",
         headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
     )
@@ -214,10 +223,11 @@ async def oauth_introspect(body: IntrospectRequest, user=Depends(get_current_use
     Introspect an access token — returns token metadata if valid.
 
     Requires authentication (this is a protected endpoint).
+    Checks DB-backed revocation store (survives restarts).
     """
-    # Check revocation first
-    if is_token_revoked(body.token):
-        return {"active": False}
+    async with get_db_session() as db:
+        if await db_is_token_revoked(db, body.token):
+            return {"active": False}
 
     result = introspect_token(body.token)
     if not result:
@@ -234,25 +244,40 @@ async def oauth_revoke(body: RevokeRequest, user=Depends(get_current_user)):
     Revoke an access or refresh token.
 
     Returns 200 even if token was already revoked (idempotent per RFC 7009).
+    Persists revocation to DB so it survives server restarts.
     """
-    revoke_token(body.token)
+    async with get_db_session() as db:
+        await db_revoke_token(db, body.token)
     return {"status": "revoked"}
 
 
 # ── Client management ─────────────────────────────────────────────────────
 
+@router.get("/clients")
+async def list_clients(user=Depends(get_current_user)):
+    """List all registered OAuth2 clients."""
+    async with get_db_session() as db:
+        result = await db_list_clients(db)
+    return result
+
+
 @router.post("/clients")
 async def register_client(body: ClientRegistrationRequest, user=Depends(get_current_user)):
-    """Register a new OAuth2 client application (admin only)."""
+    """Register a new OAuth2 client application (admin only).
+
+    Persists to DB so client registration survives server restarts.
+    """
     if user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Admin access required")
 
-    result = register_oauth_client(
-        client_name=body.client_name,
-        redirect_uris=body.redirect_uris,
-        scopes=body.scopes,
-        is_confidential=body.is_confidential,
-    )
+    async with get_db_session() as db:
+        result = await db_register_client(
+            db=db,
+            client_name=body.client_name,
+            redirect_uris=body.redirect_uris,
+            scopes=body.scopes,
+            is_confidential=body.is_confidential,
+        )
     return result
 
 

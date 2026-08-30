@@ -24,10 +24,48 @@ from ..models import AuditLog
 
 # ── Config ──────────────────────────────────────────────────────────────────
 
-JWT_SECRET = os.getenv("JWT_SECRET", "dev-secret-change-in-production")
+JWT_SECRET = os.getenv("JWT_SECRET", "")
 JWT_ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30"))
 REFRESH_TOKEN_EXPIRE_DAYS = int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", "7"))
+APP_ENV = os.getenv("APP_ENV", "development")
+
+_DEV_SECRET = "dev-secret-change-in-production"
+
+
+def _validate_jwt_secret() -> None:
+    """Validate JWT_SECRET at import time. Fail-fast in production with a
+    default/weak secret.  Called once at module load."""
+    import logging as _log
+
+    _logger = _log.getLogger(__name__)
+    global JWT_SECRET
+
+    if not JWT_SECRET:
+        if APP_ENV == "production":
+            raise RuntimeError(
+                "JWT_SECRET environment variable is REQUIRED in production. "
+                "Generate one with: python -c 'import secrets; print(secrets.token_urlsafe(48))'"
+            )
+        # Dev fallback — warn once
+        _logger.warning(
+            "JWT_SECRET not set — using dev fallback. "
+            "DO NOT use this in production!"
+        )
+        JWT_SECRET = _DEV_SECRET
+    elif JWT_SECRET == _DEV_SECRET and APP_ENV == "production":
+        raise RuntimeError(
+            "JWT_SECRET is the default dev value — this is insecure in production. "
+            "Set a strong random secret via the JWT_SECRET env var."
+        )
+    elif len(JWT_SECRET) < 32:
+        _logger.warning(
+            "JWT_SECRET is only %d chars — recommended minimum is 32 chars for HS256.",
+            len(JWT_SECRET),
+        )
+
+
+_validate_jwt_secret()
 
 # ── Role hierarchy ──────────────────────────────────────────────────────────
 

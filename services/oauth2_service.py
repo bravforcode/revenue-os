@@ -369,11 +369,11 @@ def introspect_token(token: str) -> Optional[dict]:
 
 # ── Token revocation (RFC 7009) ───────────────────────────────────────────
 
-_revoked_tokens: set[str] = set()
+_revoked_tokens: set[str] = set()  # in-memory fast path
 
 
 def revoke_token(token: str) -> bool:
-    """Revoke an access or refresh token by JTI."""
+    """Revoke an access or refresh token by JTI (in-memory + DB)."""
     payload = decode_token(token)
     if not payload:
         return False
@@ -386,8 +386,198 @@ def revoke_token(token: str) -> bool:
 
 
 def is_token_revoked(token: str) -> bool:
-    """Check if a token has been revoked."""
+    """Check if a token has been revoked (in-memory fast path)."""
     payload = decode_token(token)
     if not payload:
         return False
     return payload.get("jti", "") in _revoked_tokens
+
+
+# ── Database-backed async helpers ───────────────────────────────────────
+# These persist across server restarts.  Call from async API endpoints.
+
+async def db_register_client(
+    db,  # AsyncSession
+    client_name: str,
+    redirect_uris: list[str],
+    scopes: list[str],
+    is_confidential: bool = False,
+) -> dict:
+    """Register an OAuth2 client in the database.
+
+    Gracefully falls back to in-memory if DB table is missing.
+    """
+    client_id = f"rkos_cli_{secrets.token_urlsafe(16)}"
+    client_secret = secrets.token_urlsafe(48) if is_confidential else None
+    secret_hash = hash_password(client_secret) if client_secret else None
+
+    # Try DB persistence — fall back to in-memory if table missing
+    try:
+        from ..models import OAuthClient as OAuthClientModel
+        from sqlalchemy import select as sa_select
+
+        db_client = OAuthClientModel(
+            client_id=client_id,
+            client_name=client_name,
+            client_secret_hash=secret_hash,
+            redirect_uris=redirect_uris,
+            scopes=scopes,
+            is_confidential=is_confidential,
+            is_active=True,
+        )
+        db.add(db_client)
+        await db.flush()
+    except Exception as exc:
+        logger.warning("oauth_client_db_persist_failed", error=str(exc))
+        # Continue with in-memory store
+
+    # Always cache in-memory for fast sync-path lookups
+    _oauth_clients_registry[client_id] = {
+        "client_id": client_id,
+        "client_name": client_name,
+        "client_secret_hash": secret_hash,
+        "redirect_uris": redirect_uris,
+        "scopes": scopes,
+        "is_confidential": is_confidential,
+        "is_active": True,
+    }
+
+    result = {
+        "client_id": client_id,
+        "client_name": client_name,
+        "redirect_uris": redirect_uris,
+        "scopes": scopes,
+        "is_confidential": is_confidential,
+    }
+    if client_secret:
+        result["client_secret"] = client_secret  # shown once
+
+    logger.info("oauth_client_registered_db", client_id=client_id, name=client_name)
+    return result
+
+
+async def db_list_clients(db) -> list[dict]:
+    """List all registered OAuth2 clients."""
+    try:
+        from ..models import OAuthClient as OAuthClientModel
+        from sqlalchemy import select as sa_select
+
+        result = await db.execute(sa_select(OAuthClientModel))
+        rows = result.scalars().all()
+        return [
+            {
+                "client_id": r.client_id,
+                "client_name": r.client_name,
+                "redirect_uris": r.redirect_uris,
+                "scopes": r.scopes,
+                "is_confidential": r.is_confidential,
+                "is_active": r.is_active,
+            }
+            for r in rows
+        ]
+    except Exception:
+        # Fallback to in-memory registry
+        return list(_oauth_clients_registry.values())
+
+
+async def db_validate_client(db, client_id: str) -> Optional[dict]:
+    """Validate a client — DB first, in-memory fallback."""
+    # Fast path: in-memory cache
+    cached = validate_client(client_id)
+    if cached:
+        return cached
+
+    # DB path
+    from ..models import OAuthClient as OAuthClientModel
+    from sqlalchemy import select as sa_select
+
+    result = await db.execute(
+        sa_select(OAuthClientModel).where(OAuthClientModel.client_id == client_id)
+    )
+    db_client = result.scalar_one_or_none()
+    if db_client and db_client.is_active:
+        client_dict = {
+            "client_id": db_client.client_id,
+            "client_name": db_client.client_name,
+            "client_secret_hash": db_client.client_secret_hash,
+            "redirect_uris": db_client.redirect_uris or [],
+            "scopes": db_client.scopes or [],
+            "is_confidential": db_client.is_confidential,
+            "is_active": db_client.is_active,
+        }
+        # Cache for subsequent sync-path lookups
+        _oauth_clients_registry[client_id] = client_dict
+        return client_dict
+    return None
+
+
+async def db_revoke_token(db, token: str) -> bool:
+    """Revoke a token — persists to DB + in-memory set.
+
+    Gracefully falls back to in-memory if DB table is missing.
+    """
+    payload = decode_token(token)
+    if not payload:
+        return False
+    jti = payload.get("jti")
+    if not jti:
+        return False
+
+    # Always add to in-memory fast path
+    _revoked_tokens.add(jti)
+
+    # Try DB persistence — fall back gracefully
+    try:
+        from ..models import OAuthTokenRevocation
+        from sqlalchemy import select as sa_select
+
+        existing = await db.execute(
+            sa_select(OAuthTokenRevocation).where(OAuthTokenRevocation.jti == jti)
+        )
+        if not existing.scalar_one_or_none():
+            from datetime import datetime as dt, timezone
+            exp_ts = payload.get("exp")
+            expires_at = dt.fromtimestamp(exp_ts, tz=timezone.utc) if exp_ts else None
+            db.add(OAuthTokenRevocation(
+                jti=jti,
+                token_type=payload.get("type", "access"),
+                user_id=payload.get("sub"),
+                expires_at=expires_at,
+            ))
+            await db.flush()
+    except Exception as exc:
+        logger.warning("oauth_revoke_db_persist_failed", error=str(exc))
+
+    logger.info("oauth_token_revoked_db", jti=jti)
+    return True
+
+
+async def db_is_token_revoked(db, token: str) -> bool:
+    """Check if token is revoked — in-memory first, then DB.
+
+    Gracefully falls back to in-memory only if DB table is missing.
+    """
+    payload = decode_token(token)
+    if not payload:
+        return False
+    jti = payload.get("jti", "")
+
+    # Fast path: in-memory
+    if jti in _revoked_tokens:
+        return True
+
+    # DB path — graceful fallback
+    try:
+        from ..models import OAuthTokenRevocation
+        from sqlalchemy import select as sa_select
+
+        result = await db.execute(
+            sa_select(OAuthTokenRevocation).where(OAuthTokenRevocation.jti == jti)
+        )
+        if result.scalar_one_or_none():
+            _revoked_tokens.add(jti)  # cache
+            return True
+    except Exception:
+        pass  # table missing — in-memory is authoritative
+
+    return False

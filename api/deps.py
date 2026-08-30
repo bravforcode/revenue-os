@@ -23,6 +23,9 @@ from ..services.auth_service import decode_token, get_user_by_id, has_role
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
+_dev_user = {"id": "dev-000", "email": "dev@local", "name": "Dev User", "role": "admin", "is_active": True}
+
+import os as _os
 async def get_current_user(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
 ) -> dict:
@@ -30,7 +33,10 @@ async def get_current_user(
     
     Returns user dict with id, email, role, name.
     Raises 401 if token is missing, invalid, or expired.
+    In development mode (APP_ENV=development), auth is bypassed.
     """
+    if _os.getenv("APP_ENV") == "development" and credentials is None:
+        return _dev_user
     if credentials is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

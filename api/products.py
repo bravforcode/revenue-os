@@ -16,6 +16,7 @@ from ..db import get_db
 from ..models import Product
 from ..enums import ProductStatus, ProductType
 from ..core.tenant import filter_by_tenant, set_tenant_on_instance
+from .deps import get_current_user, require_role
 
 router = APIRouter()
 
@@ -33,14 +34,13 @@ class ProductCreate(BaseModel):
 class ProductResponse(BaseModel):
     id: UUID
     name: str
-    description: Optional[str]
-    price: Decimal
-    currency: str
+    slug: Optional[str] = None
+    price_cents: Optional[int] = None
+    currency: str = "THB"
     type: ProductType
     status: ProductStatus
-    sku: Optional[str]
+    is_physical: bool = False
     created_at: datetime
-    updated_at: datetime
 
     class Config:
         from_attributes = True
@@ -63,7 +63,8 @@ class ProductListResponse(BaseModel):
 @router.post("/", response_model=ProductResponse, status_code=status.HTTP_201_CREATED)
 async def create_product(
     product_data: ProductCreate,
-    db: AsyncSession = Depends(get_db)
+    current_user: dict = Depends(require_role("manager")),
+    db: AsyncSession = Depends(get_db),
 ):
     """Create new product"""
     # Check SKU uniqueness
@@ -105,7 +106,8 @@ async def list_products(
     max_price: Optional[Decimal] = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
-    db: AsyncSession = Depends(get_db)
+    current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """List products with filters"""
     query = filter_by_tenant(select(Product), Product)
@@ -148,11 +150,12 @@ async def list_products(
 @router.get("/{product_id}", response_model=ProductResponse)
 async def get_product(
     product_id: UUID,
-    db: AsyncSession = Depends(get_db)
+    current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """Get product by ID"""
     result = await db.execute(
-        select(Product).where(Product.id == product_id)
+        filter_by_tenant(select(Product), Product).where(Product.id == product_id)
     )
     product = result.scalar_one_or_none()
 
@@ -169,11 +172,12 @@ async def get_product(
 async def update_product(
     product_id: UUID,
     update_data: ProductUpdate,
-    db: AsyncSession = Depends(get_db)
+    current_user: dict = Depends(require_role("manager")),
+    db: AsyncSession = Depends(get_db),
 ):
     """Update product"""
     result = await db.execute(
-        select(Product).where(Product.id == product_id)
+        filter_by_tenant(select(Product), Product).where(Product.id == product_id)
     )
     product = result.scalar_one_or_none()
 
@@ -206,11 +210,12 @@ async def update_product(
 @router.delete("/{product_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_product(
     product_id: UUID,
-    db: AsyncSession = Depends(get_db)
+    current_user: dict = Depends(require_role("manager")),
+    db: AsyncSession = Depends(get_db),
 ):
     """Delete product (soft delete)"""
     result = await db.execute(
-        select(Product).where(Product.id == product_id)
+        filter_by_tenant(select(Product), Product).where(Product.id == product_id)
     )
     product = result.scalar_one_or_none()
 

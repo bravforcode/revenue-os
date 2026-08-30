@@ -15,7 +15,7 @@ from ..services.auth_service import (
 )
 from .deps import get_current_user, require_role
 
-router = APIRouter(prefix="/api/auth", tags=["auth"])
+router = APIRouter(tags=["auth"])
 
 
 class RegisterRequest(BaseModel):

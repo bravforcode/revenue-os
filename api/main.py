@@ -42,6 +42,16 @@ from graxia.packages.revenue_os.api.websocket import router as ws_router, stats_
 def create_app() -> FastAPI:
     app = FastAPI(title="Revenue OS", version="11.0.0")
 
+    # ── CORS (must be added first — Starlette processes middlewares in reverse order) ──
+    from fastapi.middleware.cors import CORSMiddleware
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["http://localhost:3000", "http://localhost:3001"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
     # ── Multi-tenant middleware (extracts X-Tenant-ID header) ───────────
     try:
         from ..core.tenant_middleware import TenantMiddleware
@@ -63,7 +73,7 @@ def create_app() -> FastAPI:
 
     # ── Webhooks & Integrations ────────────────────────────────────────────
     app.include_router(webhooks_router, prefix="/api/webhooks", tags=["webhooks"])
-    app.include_router(webhook_logs_router, prefix="/api", tags=["webhook-logs"])
+    app.include_router(webhook_logs_router, prefix="/api/webhooks/log", tags=["webhook-logs"])
     app.include_router(checkout_router, prefix="/api/checkout", tags=["checkout"])
     app.include_router(line_oa_router, prefix="/api", tags=["line-oa"])
     app.include_router(telegram_router, prefix="/api", tags=["telegram"])
@@ -77,10 +87,10 @@ def create_app() -> FastAPI:
 
     # ── Auth & Admin ───────────────────────────────────────────────────────
     app.include_router(auth_router, prefix="/api", tags=["auth"])
-    app.include_router(audit_router, prefix="/api", tags=["audit"])
+    app.include_router(audit_router, prefix="/api/audit", tags=["audit"])
 
     # ── API Keys & OAuth2 ──────────────────────────────────────────────────
-    app.include_router(apikeys_router, prefix="/api", tags=["api-keys"])
+    app.include_router(apikeys_router, prefix="/api/keys", tags=["api-keys"])
     app.include_router(oauth2_router, prefix="/api", tags=["oauth2"])
     app.include_router(ws_router, tags=["websocket"])
     app.include_router(ws_stats_router, prefix="/api", tags=["websocket"])

@@ -1271,3 +1271,51 @@ class ChannelInventory(Base):
     listing_id: Mapped[Optional[str]] = mapped_column(String(255))
 
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+# ══════════════════════════════════════════════════════════════════
+# OAUTH2 STORES (RFC 6749 / 7636 / 7662 / 7009)
+# ══════════════════════════════════════════════════════════════════
+
+
+class OAuthClient(Base):
+    """Registered OAuth2 client applications.
+
+    Persists client registrations across server restarts.
+    client_secret is stored as a bcrypt hash — shown once at registration.
+    """
+    __tablename__ = "revenue_os_oauth_clients"
+    __table_args__ = (
+        Index("ix_oauth_clients_active", "is_active"),
+    )
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    client_id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    client_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    client_secret_hash: Mapped[Optional[str]] = mapped_column(String(255))
+    redirect_uris: Mapped[Optional[dict]] = mapped_column(JSONB, default=list)
+    scopes: Mapped[Optional[dict]] = mapped_column(JSONB, default=list)
+    is_confidential: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class OAuthTokenRevocation(Base):
+    """Revoked token JTIs (RFC 7009).
+
+    Persists across server restarts so revoked tokens stay revoked.
+    Old entries can be cleaned up after the token's natural expiry.
+    """
+    __tablename__ = "revenue_os_oauth_token_revocations"
+    __table_args__ = (
+        Index("ix_oauth_revocations_jti", "jti"),
+        Index("ix_oauth_revocations_expires_at", "expires_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    jti: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    token_type: Mapped[str] = mapped_column(String(20), nullable=False)  # access | refresh
+    user_id: Mapped[Optional[str]] = mapped_column(String(64))
+    revoked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
