@@ -42,6 +42,12 @@ STAGE_GATE_APPROVED: Final[str] = "stage_gate.approved"
 STAGE_GATE_EXPIRED: Final[str] = "stage_gate.expired"
 IDEMPOTENCY_COLLISION: Final[str] = "idempotency.collision"  # P0-NEW-3
 
+# Phase 2: diagnostic lifecycle events
+DIAGNOSTIC_QUEUED: Final[str] = "diagnostic.queued"
+DIAGNOSTIC_STARTED: Final[str] = "diagnostic.started"
+DIAGNOSTIC_COMPLETED: Final[str] = "diagnostic.completed"
+DIAGNOSTIC_FAILED: Final[str] = "diagnostic.failed"
+
 # Single registry so the test that checks "every event is used by at least one
 # service" can iterate.
 ALL_EVENTS: Final[tuple[str, ...]] = (
@@ -65,6 +71,10 @@ ALL_EVENTS: Final[tuple[str, ...]] = (
     STAGE_GATE_APPROVED,
     STAGE_GATE_EXPIRED,
     IDEMPOTENCY_COLLISION,
+    DIAGNOSTIC_QUEUED,
+    DIAGNOSTIC_STARTED,
+    DIAGNOSTIC_COMPLETED,
+    DIAGNOSTIC_FAILED,
 )
 
 

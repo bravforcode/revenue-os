@@ -93,11 +93,12 @@ def test_phase0_coverage_includes_all_eight_hr_rules():
         )
 
 
-def test_20_audit_events_match_constants_module():
-    """The audit event taxonomy is exactly 20 events. Any drift breaks
-    downstream code that references event names by string."""
-    from core.sea.audit_chain import ALL_EVENTS
-    assert len(ALL_EVENTS) == 20
+def test_24_audit_events_match_constants_module():
+    """The audit event taxonomy is exactly 24 events (20 Phase 0 + 4 Phase 2
+    diagnostic lifecycle). Any drift breaks downstream code that references
+    event names by string."""
+    from revenue_os.core.sea.audit_chain import ALL_EVENTS
+    assert len(ALL_EVENTS) == 24
 
 
 def test_spec_files_present():

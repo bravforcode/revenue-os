@@ -87,6 +87,7 @@ def test_broken_link_breaks_verification():
     assert bad == 2
 
 
-def test_all_20_events_present():
-    """The audit event taxonomy has 20 entries."""
-    assert len(ALL_EVENTS) == 20
+def test_all_24_events_present():
+    """The audit event taxonomy has 24 entries (20 from Phase 0 + 4 from
+    Phase 2: diagnostic lifecycle)."""
+    assert len(ALL_EVENTS) == 24
