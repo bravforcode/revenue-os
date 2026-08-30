@@ -78,13 +78,26 @@ Phase 1 tagged: `phase1-internal-proof` (commit ca8c92e)
 ## Phase 1 -> Phase 2 (Graxia SEA Proof-to-Profit)
 
 Tagged: `phase1-internal-proof` (commit ca8c92e)
+Phase 2 tagged: `phase2-paid-diagnostic` (commit aa726cd)
 
-- [ ] All 22 audit events in ALL_EVENTS (Phase 0 has 20; pre-existing approval.approved / approval.rejected still whitelisted in test)
+- [x] All 22 audit events in ALL_EVENTS (Phase 0 has 20; pre-existing approval.approved / approval.rejected still whitelisted in test)
+- [x] Wire Celery beat schedule for sea_pii_purge (worker/tasks/sea_pii_purge.py exists, no schedule yet)
+- [x] Add pricing.cost_tracking (Phase 2: track LLM tokens + labor per diagnostic for break-even accuracy)
+- [x] Wire ImportBatch idempotency into queue + worker
+- [x] Add 4 diagnostic lifecycle audit events (queued/started/completed/failed)
+- [x] Add hard-stop kill switch semantics (HR-15)
+- [x] Phase 0 review_pricing() preserved (regression guard)
+
+## Phase 2 -> Phase 3 (Graxia SEA Proof-to-Profit)
+
+Tagged: `phase2-paid-diagnostic` (commit aa726cd)
+
 - [ ] DATABASE_READONLY_URL for Phase 3 3-layer read-only enforcement
-- [ ] Wire Celery beat schedule for sea_pii_purge (worker/tasks/sea_pii_purge.py exists, no schedule yet)
-- [ ] Add pricing.cost_tracking (Phase 2: track LLM tokens + labor per diagnostic for break-even accuracy)
-- [ ] Add diagnostic queue + paid-diagnostic endpoint (Phase 2 scope)
-- [ ] Add PDF report generation (Phase 2 decision: reportlab vs weasyprint)
-- [ ] Add tenant_id column to ImportBatch (already present), HypothesisLedger (already present), etc.
+- [ ] Add Celery binding for sea_paid_diagnostic (currently plain function)
+- [ ] Wire pricing.cost_tracking to real Anthropic SDK token counts (Phase 3+)
+- [ ] Add PDF report generation (Phase 3+ decision: reportlab vs weasyprint)
+- [ ] Real Stripe webhook integration (Phase 3+; out of scope for internal proof)
+- [ ] Add HypothesisRecord entities to existing services/audit (commercial/operational tracking)
 - [ ] Wire 2-person approval for Stage 3 writes (services/sea/approval_policy.py exists; not yet called)
-- [ ] Add HypothesisRecord entities to existing services/audit (Phase 2: tracking commercial/operational assumptions)
+- [ ] Worker task for live FX rate refresh (Phase 3+; Phase 1+ uses pinned fixtures)
+- [ ] Move FX_RATES from core/sea/fx_fixtures.py to DB-backed table (revenue_os_fx_rates exists)
