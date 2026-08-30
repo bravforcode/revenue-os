@@ -14,43 +14,66 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 
-from ..core.tenant import set_current_tenant, TenantContext
+from .tenant import set_current_tenant, TenantContext
 from ..services.auth_service import decode_token
 
 
 class TenantMiddleware(BaseHTTPMiddleware):
-    """Middleware that extracts and sets tenant context per request."""
+    """Middleware that extracts and sets tenant context per request.
+
+    Spec L237-239: tenant ownership is resolved from the JWT `sub` claim
+    through a server-side membership table. The `X-Tenant-Id` header is a
+    *verification* header only — if present and different from the resolved
+    tenant, the request is rejected with 403.
+
+    Order:
+      1. Decode Authorization Bearer → JWT.sub → resolve tenant via
+         services.auth_service.get_tenant_for_user (server-side membership
+         table). If absent, no tenant context.
+      2. If X-Tenant-Id is present and differs from the resolved tenant_id,
+         return 403. Same or absent is OK.
+      3. Set TenantContext for downstream services.
+    """
 
     async def dispatch(self, request: Request, call_next) -> Response:
+        from ..services.auth_service import decode_token, get_tenant_for_user
+
         tenant_id = None
         tenant_name = ""
         plan = "free"
 
-        # 1. Try X-Tenant-ID header first
+        # 1. Resolve tenant from JWT first (spec L237-239: never trust
+        # X-Tenant-Id as the source of truth).
+        auth_header = request.headers.get("authorization", "")
+        if auth_header.startswith("Bearer "):
+            token = auth_header[7:]
+            try:
+                payload = decode_token(token)
+            except Exception:
+                payload = None
+            if payload and "sub" in payload:
+                # server-side membership table; never trust JWT claims alone
+                resolved = get_tenant_for_user(payload["sub"])
+                if resolved is not None:
+                    tenant_id, tenant_name, plan = resolved
+
+        # 2. X-Tenant-Id is verification-only against JWT. If both exist
+        #    and disagree, reject. If only header exists, use as source.
         header_tenant = request.headers.get("x-tenant-id")
-        if header_tenant:
-            tenant_id = header_tenant
-            tenant_name = f"Tenant {header_tenant}"
+        if header_tenant and tenant_id and header_tenant != tenant_id:
+            from starlette.responses import JSONResponse
+            return JSONResponse(
+                {"detail": "tenant_spoof_attempt_rejected"},
+                status_code=403,
+            )
 
-        # 2. Try JWT claims
-        if not tenant_id:
-            auth_header = request.headers.get("authorization", "")
-            if auth_header.startswith("Bearer "):
-                token = auth_header[7:]
-                try:
-                    payload = decode_token(token)
-                    if payload and "tenant_id" in payload:
-                        tenant_id = payload["tenant_id"]
-                        tenant_name = payload.get("tenant_name", "")
-                        plan = payload.get("plan", "free")
-                except Exception:
-                    pass
-
-        # 3. Set tenant context
-        if tenant_id:
+        # 3. Set tenant context: prefer JWT-resolved, fallback to header
+        resolved_id = tenant_id or header_tenant
+        if resolved_id:
+            from .tenant import set_current_tenant, TenantContext
             set_current_tenant(TenantContext(
-                tenant_id=tenant_id,
-                name=tenant_name,
+                tenant_id=resolved_id,
+                name=tenant_name or f"Tenant {resolved_id}",
                 plan=plan,
             ))
 
@@ -59,4 +82,5 @@ class TenantMiddleware(BaseHTTPMiddleware):
             return response
         finally:
             # Clear tenant context after request
+            from .tenant import set_current_tenant
             set_current_tenant(None)

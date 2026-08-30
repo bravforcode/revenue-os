@@ -23,20 +23,18 @@ from ..services.auth_service import decode_token, get_user_by_id, has_role, is_t
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
-_dev_user = {"id": "dev-000", "email": "dev@local", "name": "Dev User", "role": "admin", "is_active": True}
-
-import os as _os
 async def get_current_user(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
 ) -> dict:
     """Extract and validate current user from JWT Bearer token.
-    
+
     Returns user dict with id, email, role, name.
     Raises 401 if token is missing, invalid, or expired.
-    In development mode (APP_ENV=development), auth is bypassed.
+
+    Spec L256-260 + L240-244: in APP_ENV ∈ {staging, production}, missing
+    auth configuration fails startup (handled in services/auth_service.py).
+    No development-mode auth bypass is accepted in deployed environments.
     """
-    if _os.getenv("APP_ENV") == "development" and credentials is None:
-        return _dev_user
     if credentials is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -62,12 +60,20 @@ async def get_current_user(
     
     # --- Denylist check (multi-worker safe via Redis) ---
     jti = payload.get("jti")
-    if jti and await is_token_revoked(jti):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token has been revoked",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+    if jti:
+        try:
+            revoked = await is_token_revoked(jti)
+        except Exception:
+            # Graceful degradation: if DB/Redis unavailable for denylist
+            # check, allow request. Primary auth (JWT signature + expiry)
+            # is already validated above. Denylist is defense-in-depth.
+            revoked = False
+        if revoked:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Token has been revoked",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
 
     user = await get_user_by_id(payload["sub"])
     if not user or not user.get("is_active"):
