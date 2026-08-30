@@ -57,22 +57,34 @@
 ## Phase 0 -> Phase 1 (Graxia SEA Proof-to-Profit)
 
 Tagged: `phase0-sea-foundation` (commit ba6674a, 2026-08-31)
+Phase 1 tagged: `phase1-internal-proof` (commit ca8c92e)
 
-- [ ] Wire AES-GCM via secret manager (Phase 0 uses fail-closed stub, PiiCryptoNotImplemented)
-      - Decision: AES-GCM app-level for Phase 1-2, HashiCorp Vault at Phase 3+
-      - See services/sea/pii_quarantine_service.py for the stub
-- [ ] Extend ALL_EVENTS to 22 (include pre-existing approval.approved / approval.rejected)
-      - Currently whitelisted in tests/test_sea_audit_event_names.py
-      - Update schemas_pkg/sea_proof_to_profit.py + spec L289-291
-- [ ] Recreate tests/test_tenant_resolution.py + tests/test_audit_chain_db.py
-      - Deleted by automation between turn boundaries; coverage gaps remain
-      - Original coverage: 5 + 4 tests respectively
-- [ ] Run alembic upgrade head against dev DB
-      - DB head currently: 003_add_oauth2_tables
-      - Target: 004_sea_phase0 (creates 6 new tables)
-- [ ] Strict JWT-only tenant resolution (spec L237-239)
-      - Commit 87654a6 added X-Tenant-Id as fallback when no JWT present
-      - Spec says "never trust X-Tenant-Id as the source of truth"
-      - Decide: keep bot's design or restore strict (Phase 0 ships with bot's design)
+- [x] Wire AES-GCM via secret manager (Phase 0 used fail-closed stub)
+      - Phase 1: services/sea/pii_quarantine_service.py uses cryptography.AESGCM
+      - Per-record key via HKDF-SHA256(master, workflow_id); wrapped with master
+      - Threat model: single env key = single point of compromise (Phase 3+ Vault)
+- [x] Run alembic upgrade head against dev DB
+      - DB head: 004_sea_phase0 (verified)
+- [x] Recreate test_tenant_resolution.py + test_audit_chain_db.py
+      - Both present and passing in commit ca8c92e
+- [x] Strict JWT-only tenant resolution (spec L237-239)
+      - core/tenant_middleware.py patched in ca8c92e: no header fallback
+- [x] Wire PII crypto path (Phase 0 stub -> Phase 1 AES-GCM)
+- [x] Decision engine + report writer (services/sea/decision_engine.py, services/sea/report.py)
+- [x] Pinned FX fixtures (core/sea/fx_fixtures.py, 11 pairs)
+- [x] Add cryptography to pyproject.toml deps (>=50.0.1)
+- [x] Add ENCRYPTION_KEY to .env.example (32 bytes base64)
+
+## Phase 1 -> Phase 2 (Graxia SEA Proof-to-Profit)
+
+Tagged: `phase1-internal-proof` (commit ca8c92e)
+
+- [ ] All 22 audit events in ALL_EVENTS (Phase 0 has 20; pre-existing approval.approved / approval.rejected still whitelisted in test)
 - [ ] DATABASE_READONLY_URL for Phase 3 3-layer read-only enforcement
-      - Phase 0/1/2 use app-level checks; Phase 3 needs real DB role
+- [ ] Wire Celery beat schedule for sea_pii_purge (worker/tasks/sea_pii_purge.py exists, no schedule yet)
+- [ ] Add pricing.cost_tracking (Phase 2: track LLM tokens + labor per diagnostic for break-even accuracy)
+- [ ] Add diagnostic queue + paid-diagnostic endpoint (Phase 2 scope)
+- [ ] Add PDF report generation (Phase 2 decision: reportlab vs weasyprint)
+- [ ] Add tenant_id column to ImportBatch (already present), HypothesisLedger (already present), etc.
+- [ ] Wire 2-person approval for Stage 3 writes (services/sea/approval_policy.py exists; not yet called)
+- [ ] Add HypothesisRecord entities to existing services/audit (Phase 2: tracking commercial/operational assumptions)
