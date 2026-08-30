@@ -11,7 +11,7 @@ from decimal import Decimal
 from sqlalchemy import (
     Column, String, Integer, Numeric, Text, DateTime, Date, Boolean,
     ForeignKey, UniqueConstraint, Index, CheckConstraint, JSON, Float,
-    Enum as SAEnum, func
+    LargeBinary, Enum as SAEnum, func
 )
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -819,7 +819,16 @@ class StrategyLog(Base):
 
 class AuditLog(Base):
     """
-    System audit trail
+    System audit trail. Append-only; tamper-evident via SHA-256 hash chain.
+
+    Spec L252-253: "Tamper evidence uses a SHA-256 hash chain over canonical
+    event bytes plus the previous event hash. Periodic signed export is the
+    recovery/archive boundary." The chain is computed by a SQLAlchemy
+    before_insert event listener in services/sea/audit_chain.py (Phase 0).
+
+    prev_hash: SHA-256 hex of the previous event_hash; "" (empty string) for
+    the very first event in a tenant's chain.
+    event_hash: SHA-256 hex of canonical_json(event) + prev_hash.
     """
     __tablename__ = "revenue_os_audit_logs"
 
@@ -833,6 +842,15 @@ class AuditLog(Base):
     metadata_: Mapped[Optional[dict]] = mapped_column("metadata", JSONB)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    # ── SHA-256 hash chain (spec L252-253, HR_04) ──
+    prev_hash: Mapped[str] = mapped_column(String(64), nullable=False, default="", server_default="")
+    event_hash: Mapped[str] = mapped_column(String(64), nullable=False, default="", server_default="")
+
+    __table_args__ = (
+        Index("ix_audit_logs_event_type", "event_type"),
+        Index("ix_audit_logs_created_at", "created_at"),
+    )
 
 
 class ServiceOffer(Base):
@@ -1337,3 +1355,163 @@ class OAuthTokenRevocation(Base):
     user_id: Mapped[Optional[str]] = mapped_column(String(64))
     revoked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+
+
+# ══════════════════════════════════════════════════════════════════
+# GRAXIA SEA PROOF-TO-PROFIT MODELS (Phase 0 — added 2026-08-30)
+# Spec: docs/superpowers/specs/2026-08-30-graxia-sea-proof-to-profit-design.md
+# Plan: docs/superpowers/plans/2026-08-30-graxia-sea-proof-to-profit-implementation.md
+# All tables use __tablename__ = revenue_os_* to match repo convention.
+# All timestamps are DateTime(timezone=True) (HR_25).
+# All financial events route through audit/ledger path (HR_10).
+# Append-only semantics enforced at service layer + hash chain on AuditLog.
+
+
+class StageGate(Base):
+    """Persisted StageGate record — the gate, not an env var (spec L186-189).
+
+    Required to promote from one stage to the next. API, service, worker, CI
+    script, and deployment entrypoint all check this table. Stage promotion is
+    impossible without an active record here.
+    """
+    __tablename__ = "revenue_os_stage_gates"
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    stage: Mapped[int] = mapped_column(Integer, nullable=False)  # 0..4 (StageNumber enum)
+    build_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    approver_roles: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    approved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    scope_allowlist: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    created_by: Mapped[str] = mapped_column(String(64), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    revoked_reason: Mapped[Optional[str]] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        Index("ix_stage_gates_stage_active", "stage", "is_active"),
+        Index("ix_stage_gates_expires_at", "expires_at"),
+        CheckConstraint("stage >= 0 AND stage <= 4", name="ck_stage_gates_range"),
+    )
+
+
+class PiiWorkflowRegistry(Base):
+    """PII quarantine requires a registered workflow first (spec L229-239)."""
+    __tablename__ = "revenue_os_pii_workflow_registry"
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    workflow_id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    legal_basis: Mapped[str] = mapped_column(Text, nullable=False)
+    created_by: Mapped[str] = mapped_column(String(64), nullable=False)
+    approver_graxia_operator: Mapped[str] = mapped_column(String(64), nullable=False)
+    approver_compliance_reviewer: Mapped[str] = mapped_column(String(64), nullable=False)
+    approved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="active", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        CheckConstraint("status IN ('active','expired','revoked')", name="ck_pii_wf_status"),
+        Index("ix_pii_wf_workflow_id", "workflow_id"),
+        Index("ix_pii_wf_expires_at", "expires_at"),
+    )
+
+
+class PiiQuarantine(Base):
+    """Encrypted PII quarantine row (spec L229-239, HR_15).
+
+    ciphertext: per-record AES-GCM; data_key_wrapped: data key wrapped by the
+    master key from the deployment secret manager. No plaintext PII ever lands
+    in this table. retention_until caps at 30 days; default 14.
+    """
+    __tablename__ = "revenue_os_pii_quarantine"
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    workflow_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    ciphertext: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    data_key_wrapped: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    nonce: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    aad: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    created_by: Mapped[str] = mapped_column(String(64), nullable=False)
+    retention_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    purged_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        Index("ix_pii_q_workflow", "workflow_id"),
+        Index("ix_pii_q_retention_until", "retention_until"),
+    )
+
+
+class HypothesisLedger(Base):
+    """HypothesisRecord in Pydantic terms (spec L221-222, L375-376)."""
+    __tablename__ = "revenue_os_hypotheses"
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    claim: Mapped[str] = mapped_column(Text, nullable=False)
+    prior: Mapped[Numeric] = mapped_column(Numeric(20, 8), nullable=False)
+    test: Mapped[str] = mapped_column(Text, nullable=False)
+    metric_key: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    pass_threshold: Mapped[Numeric] = mapped_column(Numeric(20, 8), nullable=False)
+    owner: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="open", nullable=False)
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    closed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    evidence_refs: Mapped[list] = mapped_column(JSONB, default=list)
+
+    __table_args__ = (
+        CheckConstraint("status IN ('open','pass','fail','revise')", name="ck_hypothesis_status"),
+        Index("ix_hypothesis_status", "status"),
+        Index("ix_hypothesis_owner", "owner"),
+    )
+
+
+class ImportBatch(Base):
+    """Tracks an import batch with its idempotency key.
+
+    HR_03: same content + same key = return original; different content + same
+    key = reject with idempotency_collision. The key formula matches spec L225.
+    """
+    __tablename__ = "revenue_os_import_batches"
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    idempotency_key: Mapped[str] = mapped_column(String(512), unique=True, nullable=False)
+    tenant_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    source_system: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_dataset: Mapped[str] = mapped_column(String(64), nullable=False)
+    external_batch_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    source_checksum: Mapped[str] = mapped_column(String(128), nullable=False)
+    row_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    schema_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)
+    rejected_reason: Mapped[Optional[str]] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending','completed','rejected_collision','rejected_validation')",
+            name="ck_import_batch_status",
+        ),
+        Index("ix_import_batch_tenant", "tenant_id"),
+    )
+
+
+class FxRate(Base):
+    """Pinned FX rate row; fx_observed_at UTC (HR_25)."""
+    __tablename__ = "revenue_os_fx_rates"
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    from_currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    to_currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    rate: Mapped[Numeric] = mapped_column(Numeric(20, 10), nullable=False)
+    fx_source: Mapped[str] = mapped_column(String(64), nullable=False)
+    fx_observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    pinned: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        UniqueConstraint("from_currency", "to_currency", "fx_observed_at", name="uq_fx_rate_obs"),
+        Index("ix_fx_rate_pair", "from_currency", "to_currency"),
+    )

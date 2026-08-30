@@ -378,6 +378,34 @@ async def get_user_by_id(user_id: str) -> Optional[dict]:
     return None
 
 
+# Spec L237-239: tenant ownership MUST be resolved from a server-side
+# membership table, not from a JWT claim or a client header. Phase 0 ships
+# a minimal lookup against the in-memory user store; Phase 1+ extends this
+# to a real membership table once the user model grows a `tenant_id` field.
+#
+# Returns (tenant_id, tenant_name, plan) or None when the user has no tenant.
+def get_tenant_for_user(user_id: str) -> Optional[tuple[str, str, str]]:
+    """Server-side tenant resolution. The JWT carries only the user identity;
+    the tenant comes from this function. Empty result means no tenant context
+    — the middleware will then reject any request that asserted X-Tenant-Id.
+    """
+    user = None
+    for u in _users_db.values():
+        if u["id"] == user_id:
+            user = u
+            break
+    if user is None:
+        return None
+    tenant_id = user.get("tenant_id")
+    if not tenant_id:
+        return None
+    return (
+        tenant_id,
+        user.get("tenant_name", f"Tenant {tenant_id}"),
+        user.get("plan", "free"),
+    )
+
+
 async def get_user_by_email(email: str) -> Optional[dict]:
     """Get user by email."""
     user = _users_db.get(email)
