@@ -30,6 +30,7 @@ dependencies = [
     "python-multipart>=0.0.32",
     "pillow>=12.3.0",
     "promptpay>=1.1.9",
+    "cryptography>=50.0.1",
 ]
 
 [project.optional-dependencies]

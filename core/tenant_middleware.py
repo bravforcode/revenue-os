@@ -41,8 +41,8 @@ class TenantMiddleware(BaseHTTPMiddleware):
         tenant_name = ""
         plan = "free"
 
-        # 1. Resolve tenant from JWT first (spec L237-239: never trust
-        # X-Tenant-Id as the source of truth).
+        # 1. Resolve tenant from JWT (spec L237-239: never trust X-Tenant-Id
+        # as the source of truth; it is verification-only).
         auth_header = request.headers.get("authorization", "")
         if auth_header.startswith("Bearer "):
             token = auth_header[7:]
@@ -57,7 +57,8 @@ class TenantMiddleware(BaseHTTPMiddleware):
                     tenant_id, tenant_name, plan = resolved
 
         # 2. X-Tenant-Id is verification-only against JWT. If both exist
-        #    and disagree, reject. If only header exists, use as source.
+        #    and disagree, reject 403. The header is NEVER used as a
+        #    fallback when no JWT is present (spec L237-239).
         header_tenant = request.headers.get("x-tenant-id")
         if header_tenant and tenant_id and header_tenant != tenant_id:
             from starlette.responses import JSONResponse
@@ -66,13 +67,15 @@ class TenantMiddleware(BaseHTTPMiddleware):
                 status_code=403,
             )
 
-        # 3. Set tenant context: prefer JWT-resolved, fallback to header
-        resolved_id = tenant_id or header_tenant
-        if resolved_id:
+        # 3. Set tenant context ONLY when resolved from JWT. No fallback
+        #    to header — spec L237-239: never trust X-Tenant-Id as the
+        #    source of truth. A request with no JWT and a header gets
+        #    tenant_id=None; downstream auth (get_current_user) returns 401.
+        if tenant_id:
             from .tenant import set_current_tenant, TenantContext
             set_current_tenant(TenantContext(
-                tenant_id=resolved_id,
-                name=tenant_name or f"Tenant {resolved_id}",
+                tenant_id=tenant_id,
+                name=tenant_name,
                 plan=plan,
             ))
 
