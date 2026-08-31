@@ -131,6 +131,14 @@ def create_app() -> FastAPI:
         sea_payments_router, prefix="/api/sea", tags=["sea-payments"]
     )
 
+    # Phase 5 SEA report delivery (PDF/CSV/JSON).
+    from graxia.packages.revenue_os.api.sea.reports import (
+        router as sea_reports_router,
+    )
+    app.include_router(
+        sea_reports_router, prefix="/api/sea", tags=["sea-reports"]
+    )
+
     @app.get("/health")
     async def health():
         return {"status": "ok", "service": "revenue-os"}

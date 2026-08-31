@@ -14,27 +14,24 @@ from __future__ import annotations
 import csv
 import io
 import json
-from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Mapping, Sequence
 
 try:
+    from revenue_os.core.sea.intake import IntakeResult
     from revenue_os.schemas_pkg.sea_proof_to_profit import (
         Decision,
-        MetricSet,
         ReportingConfig,
     )
     from revenue_os.services.sea.decision_engine import TenantDecision
-    from revenue_os.core.sea.intake import IntakeResult
 except Exception:
+    from core.sea.intake import IntakeResult
     from schemas_pkg.sea_proof_to_profit import (
         Decision,
-        MetricSet,
         ReportingConfig,
     )
     from services.sea.decision_engine import TenantDecision
-    from core.sea.intake import IntakeResult
 
 
 @dataclass(frozen=True)
@@ -58,6 +55,7 @@ class Report:
     stale_sources: list
     warnings: list
     metric_set: dict | None
+    batch_id: str = ""  # Phase 5: report store key
 
     SCHEMA_VERSION = "sea-proof-to-profit/1"
 
@@ -74,6 +72,7 @@ class Report:
             "stale_sources": list(self.stale_sources),
             "warnings": list(self.warnings),
             "metric_set": self.metric_set,
+            "batch_id": self.batch_id,
         }
 
     def to_json(self, indent: int = 2) -> str:
@@ -96,7 +95,7 @@ class Report:
         decision: TenantDecision,
         intake: IntakeResult,
         cfg: ReportingConfig,
-    ) -> "Report":
+    ) -> Report:
         ms = decision.metric_set
         fact: dict = {
             "row_counts": dict(intake.row_counts),
@@ -117,7 +116,7 @@ class Report:
             schema_version=cls.SCHEMA_VERSION,
             tenant_id=decision.tenant_id,
             decision=decision.decision.value,
-            generated_at=datetime.now(tz=timezone.utc).isoformat(),
+            generated_at=datetime.now(tz=UTC).isoformat(),
             reporting_currency=cfg.reporting_currency,
             fact=fact,
             assumption={
