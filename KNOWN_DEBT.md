@@ -101,3 +101,33 @@ Tagged: `phase2-paid-diagnostic` (commit aa726cd)
 - [ ] Wire 2-person approval for Stage 3 writes (services/sea/approval_policy.py exists; not yet called)
 - [ ] Worker task for live FX rate refresh (Phase 3+; Phase 1+ uses pinned fixtures)
 - [ ] Move FX_RATES from core/sea/fx_fixtures.py to DB-backed table (revenue_os_fx_rates exists)
+
+## Phase 4 Bug Fixes (post-review)
+
+Reviewer found 1 HIGH-severity bug + 2 LOW that the original test suite
+missed. All fixed in git commit --amend of efe33d5:
+
+  - Bug #1 (HIGH): Duplicate URL prefix. Sub-routers had
+    prefix="/api/sea/diagnostics" and prefix="/api/sea/writes";
+    api/main.py also mounted with prefix="/api/sea". Result: 4 endpoints
+    unreachable at /api/sea/diagnostics/* (mounted at
+    /api/sea/api/sea/diagnostics/*). FIX: stripped sub-router prefixes
+    to "/diagnostics" and "/writes"; main.py still mounts with
+    /api/sea. Added regression test
+    test_phase4_no_double_prefix_in_mounted_app that walks the OpenAPI
+    spec to catch any future regression.
+
+  - Bug #2 (LOW-MEDIUM): Tenant oracle via 403/404. Cross-tenant
+    access returned 403 vs unknown ID 404. FIX: returns 404 for both
+    cases. Updated test_execute_cross_tenant to expect 404. Added
+    test_get_status_cross_tenant_returns_404 for the GET endpoint.
+
+  - Bug #3 (LOW): Unlocked pre-SELECT before locked consume. 2 DB
+    roundtrips per execute. FIX: new
+    consume_approval_for_tenant() that does the tenant check + lock in
+    one query. Old consume_approval() preserved for direct-call tests.
+
+  - Nit #1: Removed unused NUMERIC import from alembic/005_sea_phase4.py.
+  - Nit #6: Removed swallowed try/except around the SEA mount in
+    api/main.py; now fails loudly at startup if the router import
+    breaks.
