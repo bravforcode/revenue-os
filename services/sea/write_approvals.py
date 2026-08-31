@@ -260,6 +260,24 @@ async def consume_approval_for_tenant(
         raise ApprovalExpired(
             f"approval {approval_id!r} expired at {row.expires_at.isoformat()}"
         )
+    # Phase 5 hardening: the consume path also re-validates the role
+    # pair stored at create time. Without this, a WriteApproval row
+    # written by a different code path (e.g. a future direct DB
+    # insert) could bypass the role check at consume time. Defense
+    # in depth: the SAME TwoPersonApproval.assert_valid_for is used
+    # here as in write_scopes.assert_writable (line 115).
+    from revenue_os.core.sea.policy.approval import (
+        STAGE_3_APPROVER_ROLES as _ROLES,
+        TwoPersonApproval as _TPA,
+    )
+    _TPA(
+        approver_1=row.approver_1,
+        approver_2=row.approver_2,
+        approved_at=row.approved_at,
+        expires_at=row.expires_at,
+        requester=row.requester,
+        role_pair=_ROLES,
+    ).assert_valid_for(_ROLES, now)
     row.consumed_at = now
     row.consumed_by_action = row.action
     row.status = "consumed"
