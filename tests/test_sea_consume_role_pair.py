@@ -8,16 +8,11 @@ bypass the role-pair check at consume time.
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from revenue_os.core.sea.policy.approval import (
-    STAGE_3_APPROVER_ROLES,
-    ApprovalExpiredError,
-    TwoPersonApproval,
-)
 from revenue_os.models import WriteApproval as WriteApprovalORM
 from revenue_os.services.sea.write_approvals import (
     ApprovalExpired,
@@ -39,7 +34,7 @@ async def _insert_raw_approval(
 ) -> WriteApprovalORM:
     """Insert a WriteApproval directly (bypassing create_approval)
     to simulate a future direct-DB-insert or migration path."""
-    now = datetime.now(tz=timezone.utc)
+    now = datetime.now(tz=UTC)
     row = WriteApprovalORM(
         approval_id=approval_id,
         tenant_id=tenant_id,
@@ -64,7 +59,7 @@ async def test_consume_accepts_valid_stage3_role_pair(db_session: AsyncSession):
     # Stage 3 allowlist action.
     action = "shopify.product_price_draft"
     # Two distinct people, both NOT the requester.
-    row = await _insert_raw_approval(
+    await _insert_raw_approval(
         db_session,
         tenant_id="t-1",
         approval_id="ok_approval_001",
@@ -89,8 +84,8 @@ async def test_consume_rejects_expired_even_with_valid_role_pair(
     db_session: AsyncSession,
 ):
     """An approval with the canonical role pair but past expires_at -> 410."""
-    now = datetime.now(tz=timezone.utc)
-    row = await _insert_raw_approval(
+    now = datetime.now(tz=UTC)
+    await _insert_raw_approval(
         db_session,
         tenant_id="t-1",
         approval_id="expired_001",

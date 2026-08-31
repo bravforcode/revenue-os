@@ -8,7 +8,7 @@ ciphertext is opaque.
 from __future__ import annotations
 
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import pytest_asyncio
@@ -23,16 +23,14 @@ os.environ.setdefault(
 from revenue_os.core.sea.policy.pii_quarantine import PiiApproval
 from revenue_os.services.sea import pii_quarantine_service as svc
 
-
 # Reuse the conftest's test_engine fixture (creates DB schema once per session).
 from tests.conftest import test_engine  # noqa: F401
-
 
 WORKFLOW_ID = "test-workflow-1"
 
 
 def _approval() -> PiiApproval:
-    now = datetime.now(tz=timezone.utc)
+    now = datetime.now(tz=UTC)
     return PiiApproval(
         graxia_operator="alice",
         compliance_reviewer="bob",
@@ -71,6 +69,7 @@ def test_wrap_unwrap_round_trip():
 def test_aes_gcm_round_trip_via_module_functions():
     """Encrypt then decrypt a payload; should match."""
     import os as _os
+
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     record_key = svc._derive_record_key("test-workflow")
     nonce = _os.urandom(12)
@@ -97,7 +96,7 @@ async def workflow_registered(db_session):
     """Insert a PiiWorkflowRegistry row so request_quarantine passes the
     workflow_registered=True check."""
     from revenue_os.models import PiiWorkflowRegistry
-    now = datetime.now(tz=timezone.utc)
+    now = datetime.now(tz=UTC)
     row = PiiWorkflowRegistry(
         workflow_id=WORKFLOW_ID,
         legal_basis="test data",
@@ -130,7 +129,7 @@ async def test_request_quarantine_writes_encrypted_row(db_session, workflow_regi
 
 
 async def test_request_quarantine_raises_without_workflow(db_session):
-    now = datetime.now(tz=timezone.utc)
+    datetime.now(tz=UTC)
     with pytest.raises(Exception):  # WorkflowNotRegistered
         await svc.request_quarantine(
             db_session,

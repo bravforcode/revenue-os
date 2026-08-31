@@ -20,12 +20,9 @@ Asserts:
 """
 from __future__ import annotations
 
-import asyncio
-import hashlib
 import threading
 import uuid
-from datetime import datetime, timedelta, timezone
-from decimal import Decimal
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -46,7 +43,6 @@ from revenue_os.services.sea.write_approvals import (
     create_approval,
 )
 
-
 # ── REPLAY ──────────────────────────────────────────────────────────────
 
 
@@ -56,7 +52,7 @@ async def test_replay_after_expiry_returns_410_equivalent(
 ):
     """A replayed /execute call after 24h -> ApprovalExpired (HTTP 410)."""
     # Create + immediately expire by writing expires_at to the past.
-    now = datetime.now(tz=timezone.utc)
+    now = datetime.now(tz=UTC)
     orm = WriteApprovalORM(
         approval_id=f"replay_{uuid.uuid4().hex[:8]}",
         tenant_id="t-1",
@@ -197,7 +193,7 @@ def test_quota_tracker_concurrent_payments_are_thread_safe():
     channel.
     """
     tracker = PaymentQuotaTracker()
-    q3 = datetime(2026, 8, 15, tzinfo=timezone.utc)
+    q3 = datetime(2026, 8, 15, tzinfo=UTC)
     errors: list[Exception] = []
     successes: list[str] = []
 

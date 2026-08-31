@@ -13,8 +13,6 @@ Tests:
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
-from decimal import Decimal
 
 import pytest
 import pytest_asyncio
@@ -26,7 +24,6 @@ from revenue_os.api.sea.diagnostics import (
     get_queue,
 )
 from revenue_os.models import ImportBatch
-
 from tests.conftest import test_engine  # noqa: F401
 
 
@@ -127,11 +124,10 @@ async def test_enqueue_endpoint_duplicate_returns_existing(db_session):
 @pytest.mark.asyncio
 async def test_enqueue_endpoint_kill_switch_returns_409(db_session):
     from fastapi import HTTPException
-    from revenue_os.api.sea.diagnostics import enqueue_diagnostic
-    from revenue_os.services.sea.diagnostic_queue import DiagnosticQueue
 
     # Reset singleton + arm kill switch
     import revenue_os.api.sea.diagnostics as api_mod
+    from revenue_os.api.sea.diagnostics import enqueue_diagnostic
     api_mod._queue_singleton = None
     q = api_mod.get_queue()
     q.arm_kill_switch()
@@ -159,7 +155,6 @@ async def test_status_endpoint_returns_200_for_existing(db_session):
         enqueue_diagnostic,
         get_diagnostic_status,
     )
-    from revenue_os.models import ImportBatch
 
     body = DiagnosticEnqueueRequest(
         source_system="sho",
@@ -178,6 +173,7 @@ async def test_status_endpoint_returns_200_for_existing(db_session):
 @pytest.mark.asyncio
 async def test_status_endpoint_rejects_invalid_uuid(db_session):
     from fastapi import HTTPException
+
     from revenue_os.api.sea.diagnostics import get_diagnostic_status
     with pytest.raises(HTTPException) as exc:
         await get_diagnostic_status(batch_id="not-a-uuid", db=db_session, _gate=None)
@@ -187,6 +183,7 @@ async def test_status_endpoint_rejects_invalid_uuid(db_session):
 @pytest.mark.asyncio
 async def test_status_endpoint_returns_404_for_unknown(db_session):
     from fastapi import HTTPException
+
     from revenue_os.api.sea.diagnostics import get_diagnostic_status
     fake = str(uuid.uuid4())
     with pytest.raises(HTTPException) as exc:

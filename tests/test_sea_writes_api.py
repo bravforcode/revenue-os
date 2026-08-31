@@ -14,9 +14,7 @@ import pytest
 import pytest_asyncio
 
 from revenue_os.models import WriteApproval, WriteRequest
-
 from tests.conftest import test_engine  # noqa: F401
-
 
 TENANT = {
     "tenant_id": "t-001",
@@ -41,8 +39,7 @@ async def db_session(test_engine):
 
 @pytest.mark.asyncio
 async def test_preflight_happy_path_returns_approval_id(db_session):
-    from revenue_os.api.sea.writes import preflight_approval
-    from revenue_os.api.sea.writes import WritePreflightRequest
+    from revenue_os.api.sea.writes import WritePreflightRequest, preflight_approval
     body = WritePreflightRequest(
         action="shopify.product_price_draft",
         payload={"price": 99.99},
@@ -61,8 +58,8 @@ async def test_preflight_happy_path_returns_approval_id(db_session):
 @pytest.mark.asyncio
 async def test_preflight_rejects_non_allowlist_with_400(db_session):
     from fastapi import HTTPException
-    from revenue_os.api.sea.writes import preflight_approval
-    from revenue_os.api.sea.writes import WritePreflightRequest
+
+    from revenue_os.api.sea.writes import WritePreflightRequest, preflight_approval
     body = WritePreflightRequest(
         action="shopify.order_create",  # hard-excluded
         payload={},
@@ -79,8 +76,8 @@ async def test_preflight_rejects_non_allowlist_with_400(db_session):
 @pytest.mark.asyncio
 async def test_preflight_rejects_same_approver_with_400(db_session):
     from fastapi import HTTPException
-    from revenue_os.api.sea.writes import preflight_approval
-    from revenue_os.api.sea.writes import WritePreflightRequest
+
+    from revenue_os.api.sea.writes import WritePreflightRequest, preflight_approval
     body = WritePreflightRequest(
         action="shopify.product_price_draft",
         payload={},
@@ -100,12 +97,10 @@ async def test_preflight_rejects_same_approver_with_400(db_session):
 @pytest.mark.asyncio
 async def test_execute_happy_path_consumes_approval_and_fires_write(db_session):
     from revenue_os.api.sea.writes import (
-        preflight_approval,
-        execute_approved_write,
-    )
-    from revenue_os.api.sea.writes import (
-        WritePreflightRequest,
         WriteExecuteRequest,
+        WritePreflightRequest,
+        execute_approved_write,
+        preflight_approval,
     )
     body = WritePreflightRequest(
         action="shopify.product_price_draft",
@@ -129,8 +124,8 @@ async def test_execute_happy_path_consumes_approval_and_fires_write(db_session):
 @pytest.mark.asyncio
 async def test_execute_unknown_approval_id_returns_404(db_session):
     from fastapi import HTTPException
-    from revenue_os.api.sea.writes import execute_approved_write
-    from revenue_os.api.sea.writes import WriteExecuteRequest
+
+    from revenue_os.api.sea.writes import WriteExecuteRequest, execute_approved_write
     with pytest.raises(HTTPException) as exc:
         await execute_approved_write(
             body=WriteExecuteRequest(approval_id="nonexistent-id-12345"),
@@ -144,13 +139,12 @@ async def test_execute_unknown_approval_id_returns_404(db_session):
 @pytest.mark.asyncio
 async def test_execute_double_consume_returns_409(db_session):
     from fastapi import HTTPException
+
     from revenue_os.api.sea.writes import (
-        preflight_approval,
-        execute_approved_write,
-    )
-    from revenue_os.api.sea.writes import (
-        WritePreflightRequest,
         WriteExecuteRequest,
+        WritePreflightRequest,
+        execute_approved_write,
+        preflight_approval,
     )
     body = WritePreflightRequest(
         action="shopify.product_price_draft",
@@ -179,13 +173,12 @@ async def test_execute_cross_tenant_returns_404(db_session):
     tenant-existence oracle. The attacker cannot distinguish 'this ID
     exists in another tenant' from 'this ID does not exist'."""
     from fastapi import HTTPException
+
     from revenue_os.api.sea.writes import (
-        preflight_approval,
-        execute_approved_write,
-    )
-    from revenue_os.api.sea.writes import (
-        WritePreflightRequest,
         WriteExecuteRequest,
+        WritePreflightRequest,
+        execute_approved_write,
+        preflight_approval,
     )
     body = WritePreflightRequest(
         action="shopify.product_price_draft",
@@ -211,11 +204,12 @@ async def test_execute_cross_tenant_returns_404(db_session):
 async def test_get_status_cross_tenant_returns_404(db_session):
     """Same Bug #2 fix for GET status."""
     from fastapi import HTTPException
+
     from revenue_os.api.sea.writes import (
-        preflight_approval,
+        WritePreflightRequest,
         get_approval_status,
+        preflight_approval,
     )
-    from revenue_os.api.sea.writes import WritePreflightRequest
     body = WritePreflightRequest(
         action="shopify.product_price_draft",
         payload={},
@@ -242,10 +236,10 @@ async def test_get_status_cross_tenant_returns_404(db_session):
 @pytest.mark.asyncio
 async def test_get_status_returns_active_approval(db_session):
     from revenue_os.api.sea.writes import (
-        preflight_approval,
+        WritePreflightRequest,
         get_approval_status,
+        preflight_approval,
     )
-    from revenue_os.api.sea.writes import WritePreflightRequest
     body = WritePreflightRequest(
         action="shopify.product_price_draft",
         payload={},
@@ -266,13 +260,11 @@ async def test_get_status_returns_active_approval(db_session):
 @pytest.mark.asyncio
 async def test_get_status_returns_consumed_after_execute(db_session):
     from revenue_os.api.sea.writes import (
-        preflight_approval,
+        WriteExecuteRequest,
+        WritePreflightRequest,
         execute_approved_write,
         get_approval_status,
-    )
-    from revenue_os.api.sea.writes import (
-        WritePreflightRequest,
-        WriteExecuteRequest,
+        preflight_approval,
     )
     body = WritePreflightRequest(
         action="shopify.product_price_draft",
@@ -299,6 +291,7 @@ async def test_get_status_returns_consumed_after_execute(db_session):
 @pytest.mark.asyncio
 async def test_get_status_unknown_returns_404(db_session):
     from fastapi import HTTPException
+
     from revenue_os.api.sea.writes import get_approval_status
     with pytest.raises(HTTPException) as exc:
         await get_approval_status(

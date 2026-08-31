@@ -13,26 +13,21 @@ from __future__ import annotations
 import csv
 import io
 import json
-from datetime import datetime, timezone
-from decimal import Decimal
-
-import pytest
+from datetime import UTC, datetime
 
 from revenue_os.core.sea.intake import (
     default_reporting_config,
     parse_orders_csv,
 )
-from revenue_os.schemas_pkg.sea_proof_to_profit import Decision
 from revenue_os.services.sea.decision_engine import decide
 from revenue_os.services.sea.report import Report
-
 
 SAMPLE_ORDERS = """\
 tenant_id,source,external_order_key,occurred_at,source_currency,item_subtotal,discounts,cogs,payment_fee,destination_country,item_quantities,source_version
 t-001,synthetic,o-1,2026-08-30T11:00:00Z,THB,500.00,0,200,15,SG,1,v1
 """
 
-NOW = datetime(2026, 8, 30, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 8, 30, 12, 0, tzinfo=UTC)
 
 
 def _decision_fixture():

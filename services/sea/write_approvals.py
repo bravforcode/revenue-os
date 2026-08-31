@@ -40,11 +40,11 @@ try:
     from revenue_os.models import WriteRequest as WriteRequestORM
     from revenue_os.services.audit_helpers import record_audit
     from revenue_os.services.sea.skip_if_done import (
-        STATUS_CHOICES as _WRITE_REQ_STATUS_CHOICES,
         STATUS_EXECUTED,
         STATUS_FAILED,
-        STATUS_REJECTED,
         STATUS_UPLOADING,
+    )
+    from revenue_os.services.sea.skip_if_done import (
         assert_status_valid as _assert_status_valid,
     )
 except Exception:  # non-pytest execution context
@@ -66,11 +66,11 @@ except Exception:  # non-pytest execution context
     from models import WriteRequest as WriteRequestORM
     from services.audit_helpers import record_audit
     from services.sea.skip_if_done import (
-        STATUS_CHOICES as _WRITE_REQ_STATUS_CHOICES,
         STATUS_EXECUTED,
         STATUS_FAILED,
-        STATUS_REJECTED,
         STATUS_UPLOADING,
+    )
+    from services.sea.skip_if_done import (
         assert_status_valid as _assert_status_valid,
     )
 
@@ -284,6 +284,8 @@ async def consume_approval_for_tenant(
     # here as in write_scopes.assert_writable (line 115).
     from revenue_os.core.sea.policy.approval import (
         STAGE_3_APPROVER_ROLES as _ROLES,
+    )
+    from revenue_os.core.sea.policy.approval import (
         TwoPersonApproval as _TPA,
     )
     _TPA(
@@ -363,7 +365,7 @@ async def mark_uploading(
 ) -> None:
     """Phase 6: transition the row to 'uploading' before any leg fires.
 
-    Pattern adapted from C:\auto-post\backend\tasks\content_engine_tasks.py:
+    Pattern adapted from C:\auto-post\backend\tasks\\content_engine_tasks.py:
     _publish_reel (line 516: row.status = 'uploading' before commit).
     Combined with mark_leg_executed / mark_leg_failed below, the
     final state is the result of fold_leg_results() — atomic

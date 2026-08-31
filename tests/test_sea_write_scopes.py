@@ -17,28 +17,24 @@ Tests:
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from revenue_os.core.sea.policy.approval import (
     STAGE_3_APPROVER_ROLES,
     STAGE_3_WRITE_APPROVAL_EXPIRY,
-    TwoPersonApproval,
 )
 from revenue_os.services.sea.write_scopes import (
     EXCLUDED_ACTIONS,
     ActionExplicitlyExcluded,
     ActionNotInAllowlist,
     ApprovalExpiredOrMissing,
-    EXCLUDED_ACTIONS as _excluded,
-    WriteScopeCheck,
     assert_writable,
     make_stage3_approval,
 )
 
-
-NOW = datetime(2026, 8, 30, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 8, 30, 12, 0, tzinfo=UTC)
 
 
 # ── Constants ────────────────────────────────────────────────────────────

@@ -1,7 +1,7 @@
 """
 worker/tasks/sea_write_publisher.py — Phase 6 Celery worker for SEA writes.
 
-Pattern adapted from C:\auto-post\backend\tasks\content_engine_tasks.py:
+Pattern adapted from C:\auto-post\backend\tasks\\content_engine_tasks.py:
 _publish_reel (lines 500-611) and publish_reel_task (lines 636-657):
   - Plain async function `sea_write_publisher(request_id, ...)` (no decorator)
   - The Celery binding in worker/celery_app.py via app.conf.include
@@ -30,9 +30,7 @@ call (or whichever adapter the action maps to).
 from __future__ import annotations
 
 import secrets
-from datetime import UTC, datetime
-from typing import Optional
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import structlog
 from sqlalchemy import select
@@ -44,10 +42,9 @@ try:
     from revenue_os.services.audit_helpers import record_audit
     from revenue_os.services.sea.skip_if_done import (
         LegResult,
-        STATUS_UPLOADING,
+        fold_leg_results,
         plan_for_action,
         should_skip_leg,
-        fold_leg_results,
     )
     from revenue_os.services.sea.write_approvals import (
         mark_failed,
@@ -60,10 +57,9 @@ except Exception:  # non-pytest execution context
     from services.audit_helpers import record_audit
     from services.sea.skip_if_done import (
         LegResult,
-        STATUS_UPLOADING,
+        fold_leg_results,
         plan_for_action,
         should_skip_leg,
-        fold_leg_results,
     )
     from services.sea.write_approvals import (
         mark_failed,
@@ -104,13 +100,13 @@ async def sea_write_publisher(
     db: AsyncSession,
     *,
     request_id: str | UUID,
-    fire_leg: Optional[callable] = None,  # noqa: ANN001 — test override
+    fire_leg: callable | None = None,  # noqa: ANN001 — test override
 ) -> dict:
     """Phase 6 SEA write publisher (Celery task body).
 
     Pattern: plain async function, registered via worker/celery_app.py
     `app.conf.include`. Mirrors `sea_paid_diagnostic` (Phase 2) and
-    `publish_reel_task` in C:\auto-post\backend\tasks\content_engine_tasks.py.
+    `publish_reel_task` in C:\auto-post\backend\tasks\\content_engine_tasks.py.
 
     Returns a dict suitable for the worker result:
         {"request_id": str, "status": "executed"|"failed",

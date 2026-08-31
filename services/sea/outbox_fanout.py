@@ -25,11 +25,11 @@ the outbox is the machine-to-machine event bus.
 """
 from __future__ import annotations
 
-import json
 import logging
 import threading
-from datetime import datetime, timezone
-from typing import Any, Callable, Optional
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -136,7 +136,7 @@ async def publish_sea_write_event(
     full_payload = {
         "tenant_id": tenant_id,
         "event_type": event_type,
-        "emitted_at": datetime.now(tz=timezone.utc).isoformat(),
+        "emitted_at": datetime.now(tz=UTC).isoformat(),
         **payload,
     }
     row = OutboxEventORM(

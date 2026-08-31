@@ -6,19 +6,17 @@ breaks verification.
 """
 from __future__ import annotations
 
-import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from core.sea.audit_chain import (
-    GENESIS_HASH,
     ALL_EVENTS,
+    GENESIS_HASH,
     canonical_event_bytes,
     compute_event_hash,
     verify_chain,
 )
 
-
-NOW = datetime(2026, 8, 30, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 8, 30, 12, 0, tzinfo=UTC)
 
 
 def _event(event_type: str, message: str, ts: datetime, prev_hash: str) -> dict:

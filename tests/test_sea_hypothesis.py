@@ -14,7 +14,7 @@ Asserts:
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import uuid4
 
@@ -42,7 +42,7 @@ def _make_record(**overrides) -> HypothesisRecord:
         pass_threshold=Decimal("0.02"),
         owner="alice@graxia",
         status="open",
-        opened_at=datetime(2026, 8, 1, tzinfo=timezone.utc),
+        opened_at=datetime(2026, 8, 1, tzinfo=UTC),
         closed_at=None,
         evidence_refs=[],
     )

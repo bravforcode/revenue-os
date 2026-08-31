@@ -6,13 +6,9 @@ Phase 2 (decision → TenantDecision). Pure-Python, no DB.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from decimal import Decimal
 
-import pytest
-
 from revenue_os.core.sea.intake import (
-    default_reporting_config,
     parse_orders_csv,
 )
 from revenue_os.schemas_pkg.sea_proof_to_profit import Decision
@@ -24,7 +20,6 @@ from revenue_os.services.sea.intake_service import (
 from revenue_os.services.sea.pricing import (
     PRICE_PER_DIAGNOSTIC_THB,
 )
-
 
 SAMPLE_ORDERS = """\
 tenant_id,source,external_order_key,occurred_at,source_currency,item_subtotal,discounts,cogs,payment_fee,destination_country,item_quantities,source_version

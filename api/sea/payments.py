@@ -20,10 +20,10 @@ import hashlib
 import hmac
 import os
 import time
-from datetime import datetime, timezone
-from typing import Any, Optional
+from datetime import UTC, datetime
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Header, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -62,7 +62,7 @@ def get_quota_tracker() -> PaymentQuotaTracker:
 
 
 def verify_stripe_signature(
-    payload: bytes, signature_header: Optional[str], secret: str,
+    payload: bytes, signature_header: str | None, secret: str,
 ) -> bool:
     """Standard Stripe-Signature verification (HMAC-SHA256, base64).
 
@@ -106,8 +106,8 @@ class StripeCheckoutCompleted(BaseModel):
 
 class SeaPaymentAccepted(BaseModel):
     accepted: bool
-    batch_id: Optional[str] = None
-    reason: Optional[str] = None
+    batch_id: str | None = None
+    reason: str | None = None
     quarter: str
     channels_used: list[str]
 
@@ -115,7 +115,7 @@ class SeaPaymentAccepted(BaseModel):
 @router.post("/stripe-webhook", response_model=SeaPaymentAccepted)
 async def stripe_webhook(
     request: Request,
-    stripe_signature: Optional[str] = Header(None, alias="Stripe-Signature"),
+    stripe_signature: str | None = Header(None, alias="Stripe-Signature"),
     quota: PaymentQuotaTracker = Depends(get_quota_tracker),
     db: AsyncSession = Depends(get_db),
 ) -> SeaPaymentAccepted:
@@ -162,7 +162,7 @@ async def stripe_webhook(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="missing metadata.tenant_id or metadata.channel",
         )
-    paid_at = datetime.now(tz=timezone.utc)
+    paid_at = datetime.now(tz=UTC)
     quarter = CalendarQuarter.from_date(paid_at)
     event = PaymentEvent(
         tenant_id=tenant_id,
@@ -186,7 +186,7 @@ async def stripe_webhook(
         )
 
     # Mock-mode enqueue: use DiagnosticQueue when present, else no-op.
-    batch_id: Optional[str] = None
+    batch_id: str | None = None
     try:
         from revenue_os.services.sea.diagnostic_queue import (
             DiagnosticQueue,

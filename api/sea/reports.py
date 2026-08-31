@@ -14,27 +14,19 @@ by the same StageGate 2 as the diagnostic surface (read-only).
 """
 from __future__ import annotations
 
-import io
-from typing import Optional
-
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel
 
 try:
     from revenue_os.services.sea.report import Report
     from revenue_os.services.sea.report_store import get_report_store
-    from revenue_os.schemas_pkg.sea_proof_to_profit import (
-        Decision,
-    )
 except Exception:
     from services.sea.report import Report
     from services.sea.report_store import get_report_store
-    from schemas_pkg.sea_proof_to_profit import Decision
 
 
 from api.sea.auth import get_sea_tenant  # noqa: E402
-
 
 # NOTE: We intentionally do NOT require the read-only StageGate here
 # (no `Depends(require_stage_gate_2)`). The report surface is an
@@ -72,26 +64,26 @@ def _build_mock_pdf(report: Report) -> bytes:
     a designer signs off on the template.
     """
     lines = [
-        f"%PDF-1.4 (mock — not a real PDF; Phase 5 deferred)",
+        "%PDF-1.4 (mock — not a real PDF; Phase 5 deferred)",
         f"% Tenant: {report.tenant_id}",
         f"% Batch: {report.batch_id}",
         f"% Decision: {report.decision}",
         f"% Reporting currency: {report.reporting_currency}",
         f"% Generated at: {report.generated_at}",
         "",
-        f"--- fact ---",
+        "--- fact ---",
         str(report.fact),
         "",
-        f"--- assumption ---",
+        "--- assumption ---",
         str(report.assumption),
         "",
-        f"--- recommendation ---",
+        "--- recommendation ---",
         str(report.recommendation),
         "",
-        f"--- stale_sources ---",
+        "--- stale_sources ---",
         ", ".join(report.stale_sources) if report.stale_sources else "(none)",
         "",
-        f"--- warnings ---",
+        "--- warnings ---",
         ", ".join(report.warnings) if report.warnings else "(none)",
         "",
         "%EOF",

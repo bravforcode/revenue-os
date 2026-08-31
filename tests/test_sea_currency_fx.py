@@ -6,7 +6,7 @@ guessed rate. ISO 4217 alpha-3 only.
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -34,7 +34,7 @@ def test_iso4217_rejects(bad):
 
 
 def test_utc_required():
-    aware = datetime(2026, 8, 30, tzinfo=timezone.utc)
+    aware = datetime(2026, 8, 30, tzinfo=UTC)
     assert assert_utc(aware) is aware
     with pytest.raises(ValueError):
         assert_utc(datetime(2026, 8, 30))  # naive
@@ -46,17 +46,17 @@ def test_utc_required():
 def test_missing_fx_raises_block_go_signal():
     r = FxResolver(max_age_hours=24)
     with pytest.raises(FxRateMissing):
-        r.lookup("THB", "SGD", datetime(2026, 8, 30, tzinfo=timezone.utc))
+        r.lookup("THB", "SGD", datetime(2026, 8, 30, tzinfo=UTC))
 
 
 def test_same_currency_returns_one():
     r = FxResolver()
-    assert r.lookup("THB", "THB", datetime(2026, 8, 30, tzinfo=timezone.utc)) == Decimal("1")
+    assert r.lookup("THB", "THB", datetime(2026, 8, 30, tzinfo=UTC)) == Decimal("1")
 
 
 def test_stale_rate_raises():
     r = FxResolver(max_age_hours=24)
-    observed = datetime(2026, 8, 30, 0, 0, tzinfo=timezone.utc)
+    observed = datetime(2026, 8, 30, 0, 0, tzinfo=UTC)
     now = observed + timedelta(hours=25)
     with pytest.raises(FxRateStale) as exc:
         r.assert_fresh(observed, now=now)

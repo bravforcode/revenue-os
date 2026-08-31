@@ -9,7 +9,7 @@ from primary metrics. Duplicate → reject.
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -20,8 +20,7 @@ from core.sea.attribution import (
 )
 from schemas_pkg.sea_proof_to_profit import AttributionEventType
 
-
-NOW = datetime(2026, 8, 30, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 8, 30, 12, 0, tzinfo=UTC)
 
 
 def test_event_type_enum_has_six_values():

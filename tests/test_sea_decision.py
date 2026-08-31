@@ -6,20 +6,16 @@ BLOCKED based on freshness, FX, pricing kill switch.
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
-from decimal import Decimal
-
-import pytest
+from datetime import UTC, datetime, timedelta
 
 from revenue_os.core.sea.intake import (
     default_reporting_config,
     parse_orders_csv,
 )
 from revenue_os.schemas_pkg.sea_proof_to_profit import Decision
-from revenue_os.services.sea.decision_engine import decide, TenantDecision
+from revenue_os.services.sea.decision_engine import decide
 
-
-NOW = datetime(2026, 8, 30, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 8, 30, 12, 0, tzinfo=UTC)
 FRESH_OCCURRED = NOW - timedelta(hours=1)  # 1h ago = fresh
 STALE_OCCURRED = NOW - timedelta(days=3)    # 3d ago = stale for orders (24h)
 

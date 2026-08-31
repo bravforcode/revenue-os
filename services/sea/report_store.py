@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import threading
 import uuid
-from typing import Optional
 
 try:
     from revenue_os.services.sea.report import Report
@@ -41,7 +40,7 @@ class ReportStore:
             self._by_tenant_batch[(report.tenant_id, batch_id)] = report
         return batch_id
 
-    def get(self, tenant_id: str, batch_id: str) -> Optional[Report]:
+    def get(self, tenant_id: str, batch_id: str) -> Report | None:
         """Look up a report. Returns None if missing."""
         with self._lock:
             return self._by_tenant_batch.get((tenant_id, batch_id))
@@ -54,7 +53,7 @@ class ReportStore:
         rows.sort(key=lambda r: r.generated_at, reverse=True)
         return rows
 
-    def reset(self, tenant_id: Optional[str] = None) -> None:
+    def reset(self, tenant_id: str | None = None) -> None:
         """Test helper: clear state, optionally scoped to a tenant."""
         with self._lock:
             if tenant_id is None:

@@ -13,19 +13,14 @@ Asserts:
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from revenue_os.core.sea.audit_chain import (
-    WRITE_EXECUTED,
-    WRITE_REJECTED,
-)
 from revenue_os.models import WriteApproval as WriteApprovalORM
 from revenue_os.models import WriteRequest as WriteRequestORM
-from revenue_os.services.audit_helpers import record_audit
 from revenue_os.services.sea.skip_if_done import STATUS_EXECUTED
 from revenue_os.services.sea.write_approvals import (
     mark_failed,
@@ -49,8 +44,8 @@ async def _make_request_row(
         approver_2="bob@graxia",
         action=action,
         payload={},
-        approved_at=datetime.now(tz=timezone.utc),
-        expires_at=datetime.now(tz=timezone.utc).replace(microsecond=0)
+        approved_at=datetime.now(tz=UTC),
+        expires_at=datetime.now(tz=UTC).replace(microsecond=0)
         + __import__("datetime").timedelta(hours=24),
         status="active",
     )

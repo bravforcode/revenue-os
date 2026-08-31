@@ -28,7 +28,6 @@ the SEA surface. This matches the Phase 4 stub contract.
 from __future__ import annotations
 
 import os
-from typing import Optional
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -105,7 +104,7 @@ async def resolve_sea_tenant_for_user(user: dict) -> dict:
 
 async def get_sea_tenant(
     request: Request,
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer),
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
 ) -> dict:
     """FastAPI dependency: returns the tenant dict for the current request.
 

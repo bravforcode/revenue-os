@@ -6,14 +6,13 @@ must be registered.
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from core.sea.policy.pii_quarantine import (
     DEFAULT_RETENTION,
     HARD_CAP_RETENTION,
-    APPROVAL_EXPIRY,
     ApprovalExpired,
     MissingApproverRole,
     PiiApproval,
@@ -24,8 +23,7 @@ from core.sea.policy.pii_quarantine import (
     assert_retention,
 )
 
-
-NOW = datetime(2026, 8, 30, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 8, 30, 12, 0, tzinfo=UTC)
 
 
 def _ok_approval() -> PiiApproval:

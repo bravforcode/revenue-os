@@ -6,14 +6,13 @@ Read-only: tenant_owner or analyst, 7d expiry.
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from core.sea.policy.approval import (
-    STAGE_3_APPROVER_ROLES,
-    STAGE_3_WRITE_APPROVAL_EXPIRY,
     READ_ONLY_APPROVAL_EXPIRY,
+    STAGE_3_WRITE_APPROVAL_EXPIRY,
     ApprovalExpiredError,
     ApprovalPolicyError,
     MissingApproverError,
@@ -22,8 +21,7 @@ from core.sea.policy.approval import (
     assert_can_approve_read_only_report,
 )
 
-
-NOW = datetime(2026, 8, 30, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 8, 30, 12, 0, tzinfo=UTC)
 
 
 def test_stage3_approval_window_is_24h():

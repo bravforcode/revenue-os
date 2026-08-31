@@ -12,15 +12,15 @@ The decision is the SINGLE output of Phase 1; the report writer reads it.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Mapping, Sequence
 
 try:
-    from revenue_os.core.sea.metrics import MetricInput, compute, unit_cost
-    from revenue_os.core.sea.fx_fixtures import lookup as fx_lookup
     from revenue_os.core.sea.freshness import check as freshness_check
+    from revenue_os.core.sea.fx_fixtures import lookup as fx_lookup
+    from revenue_os.core.sea.metrics import MetricInput, compute, unit_cost
     from revenue_os.schemas_pkg.sea_proof_to_profit import (
         Decision,
         MetricSet,
@@ -30,9 +30,9 @@ try:
     )
     from revenue_os.services.sea.pricing import review_pricing
 except Exception:
-    from core.sea.metrics import MetricInput, compute, unit_cost
-    from core.sea.fx_fixtures import lookup as fx_lookup
     from core.sea.freshness import check as freshness_check
+    from core.sea.fx_fixtures import lookup as fx_lookup
+    from core.sea.metrics import MetricInput, compute, unit_cost
     from schemas_pkg.sea_proof_to_profit import (
         Decision,
         MetricSet,
@@ -76,23 +76,20 @@ def _per_order_metric(
         ),
     )
     if is_native:
-        landed_unit_cost_native = order.cogs
         item_subtotal_native = order.item_subtotal
         cogs_native = order.cogs
-        payment_fee_native = order.payment_fee
         shipping_native = order.shipping_charged
         discounts_native = order.discounts
-        refunds_native = order.refunds
         tax_native = order.tax
     else:
         # Convert each component via pinned FX.
-        landed_unit_cost_native = order.cogs * fx_to_reporting
+        order.cogs * fx_to_reporting
         item_subtotal_native = order.item_subtotal * fx_to_reporting
         cogs_native = order.cogs * fx_to_reporting
-        payment_fee_native = order.payment_fee * fx_to_reporting
+        order.payment_fee * fx_to_reporting
         shipping_native = order.shipping_charged * fx_to_reporting
         discounts_native = order.discounts * fx_to_reporting
-        refunds_native = order.refunds * fx_to_reporting
+        order.refunds * fx_to_reporting
         tax_native = order.tax * fx_to_reporting
     # Use item_subtotal net of discounts + shipping + tax as net_collected.
     net_collected = (
@@ -120,7 +117,7 @@ def _per_order_metric(
         variable_ad_cost=variable_ad_cost,
         contribution_before_ad_cost=net_collected - cogs_native,
         attributed_order_count=1,
-        computed_at=datetime.now(tz=timezone.utc),
+        computed_at=datetime.now(tz=UTC),
     )
 
 
@@ -138,7 +135,7 @@ def decide(
     warning will name the stale source.
     """
     if now is None:
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
     if not orders:
         return TenantDecision(
             tenant_id="(none)",

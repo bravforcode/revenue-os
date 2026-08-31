@@ -1,8 +1,8 @@
 """
 services/sea/skip_if_done.py — Phase 6 skip-if-done semantics for SEA writes.
 
-Pattern adapted from C:\auto-post\backend\models\social.py:ReelQueueItem
-and backend\tasks\content_engine_tasks.py:_publish_reel (lines 537-578).
+Pattern adapted from C:\auto-post\backend\\models\\social.py:ReelQueueItem
+and backend\tasks\\content_engine_tasks.py:_publish_reel (lines 537-578).
 The auto-post project stores per-platform IDs (ig_media_id, fb_reel_id,
 tiktok_publish_id, youtube_video_id) as top-level columns. For SEA we
 keep the AuditLog + WriteRequest schema unchanged and store per-platform
@@ -33,8 +33,7 @@ update / fail logic without a real Shopify call.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Any, Optional
+from dataclasses import dataclass
 
 try:
     from revenue_os.core.sea.stage_gate import STAGE_3_WRITE_ALLOWLIST
@@ -76,8 +75,8 @@ class LegResult:
     """The outcome of a single platform leg."""
     platform: str
     skipped: bool = False
-    published_id: Optional[str] = None
-    error: Optional[str] = None
+    published_id: str | None = None
+    error: str | None = None
 
 
 @dataclass
@@ -148,7 +147,7 @@ def fold_leg_results(
     *,
     per_platform_ids: dict[str, str] | None,
     leg_results: list[LegResult],
-) -> tuple[dict[str, str], Optional[str]]:
+) -> tuple[dict[str, str], str | None]:
     """Fold a list of LegResults into (final_per_platform_ids, error).
 
     Atomic semantics: if ANY leg fails (error set, not skipped), the

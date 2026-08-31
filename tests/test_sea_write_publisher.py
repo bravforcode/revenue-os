@@ -14,8 +14,7 @@ Asserts:
 """
 from __future__ import annotations
 
-import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -50,8 +49,8 @@ async def _make_request(
         approver_2="bob@graxia",
         action=action,
         payload={},
-        approved_at=datetime.now(tz=timezone.utc),
-        expires_at=datetime.now(tz=timezone.utc)
+        approved_at=datetime.now(tz=UTC),
+        expires_at=datetime.now(tz=UTC)
         + __import__("datetime").timedelta(hours=24),
         status="active",
     )

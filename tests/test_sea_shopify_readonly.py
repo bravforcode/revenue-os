@@ -14,9 +14,7 @@ This file covers layer 1 (API guard) for the SEA scope:
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Any
 
-import httpx
 import pytest
 
 from revenue_os.channels.sea_shopify import (
@@ -28,7 +26,6 @@ from revenue_os.channels.sea_shopify import (
     ShopifyProduct,
     ShopifyShippingZone,
 )
-
 
 # ── Scope allowlist ───────────────────────────────────────────────────────
 

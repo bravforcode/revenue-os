@@ -35,8 +35,7 @@ import hmac
 import os
 import secrets
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
+from datetime import UTC, datetime, timedelta
 
 # Spec L272-273: the 4 read scopes. Hardcoded here so this module has
 # no dependency on channels/sea_shopify.py (which uses relative imports
@@ -84,7 +83,7 @@ class ShopifyOAuthConfig:
         return not (self.api_key and self.api_secret)
 
     @classmethod
-    def from_env(cls) -> "ShopifyOAuthConfig":
+    def from_env(cls) -> ShopifyOAuthConfig:
         """Resolve config from env vars. Always returns a value (mock or real)."""
         api_key = os.getenv("SHOPIFY_API_KEY", "").strip()
         api_secret = os.getenv("SHOPIFY_API_SECRET", "").strip()
@@ -135,16 +134,16 @@ class ShopifyTokenSet:
     refresh_token: str
     scope: tuple[str, ...]
     expires_at: datetime
-    associated_user_id: Optional[str] = None
-    associated_user_scope: Optional[str] = None
+    associated_user_id: str | None = None
+    associated_user_scope: str | None = None
 
     @property
     def is_expired(self) -> bool:
-        return datetime.now(tz=timezone.utc) >= self.expires_at
+        return datetime.now(tz=UTC) >= self.expires_at
 
     @property
     def minutes_until_expiry(self) -> int:
-        delta = self.expires_at - datetime.now(tz=timezone.utc)
+        delta = self.expires_at - datetime.now(tz=UTC)
         return max(int(delta.total_seconds() // 60), 0)
 
 
@@ -155,7 +154,7 @@ def _mock_token(shop: str) -> ShopifyTokenSet:
         access_token=f"{SHOPIFY_MOCK_PREFIX}at_{tag}_{secrets.token_hex(8)}",
         refresh_token=f"{SHOPIFY_MOCK_PREFIX}rt_{tag}_{secrets.token_hex(8)}",
         scope=tuple(sorted(READ_SCOPES)),
-        expires_at=datetime.now(tz=timezone.utc) + timedelta(hours=1),
+        expires_at=datetime.now(tz=UTC) + timedelta(hours=1),
     )
 
 

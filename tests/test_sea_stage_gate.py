@@ -9,26 +9,21 @@ wired in Phase 1+.
 """
 from __future__ import annotations
 
-import asyncio
 import os
 import subprocess
 import sys
-from datetime import datetime, timedelta, timezone
-from uuid import uuid4
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import select
 
-from graxia.database import Base
-from revenue_os.models import StageGate
-from revenue_os.services.sea import stage_gate_service
 from revenue_os.core.sea.stage_gate import (
     StageGateExpired,
     StageGateMissing,
     StageGateScopeDenied,
 )
-
+from revenue_os.models import StageGate
+from revenue_os.services.sea import stage_gate_service
 
 # Use the same engine/conftest that other tests use.
 from tests.conftest import test_engine  # noqa: F401
@@ -54,7 +49,7 @@ async def test_layer2_service_missing_raises(db_session):
 
 
 async def test_layer2_service_expired_raises(db_session):
-    past = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    past = datetime(2026, 1, 1, tzinfo=UTC)
     expired = past + timedelta(days=1)
     await stage_gate_service.create(
         db_session,
@@ -72,7 +67,7 @@ async def test_layer2_service_expired_raises(db_session):
 
 
 async def test_layer2_service_scope_denied(db_session):
-    now = datetime.now(tz=timezone.utc)
+    now = datetime.now(tz=UTC)
     await stage_gate_service.create(
         db_session,
         stage=2,
@@ -91,7 +86,7 @@ async def test_layer2_service_scope_denied(db_session):
 
 
 async def test_layer2_service_scope_allowed(db_session):
-    now = datetime.now(tz=timezone.utc)
+    now = datetime.now(tz=UTC)
     await stage_gate_service.create(
         db_session,
         stage=2,

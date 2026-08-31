@@ -13,15 +13,10 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-import pytest
-
 from revenue_os.services.sea.pricing import (
     COST_TABLE,
-    CONTINUE_MARGIN,
-    PAUSE_MARGIN,
     PRICE_PER_DIAGNOSTIC_THB,
     CostBreakdown,
-    PricingResult,
     break_even_diagnostics,
     compute_delivery_cost,
     compute_diagnostic_margin,

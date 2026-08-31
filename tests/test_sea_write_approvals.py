@@ -17,14 +17,13 @@ Tests:
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import pytest_asyncio
 
 from revenue_os.core.sea.audit_chain import ALL_EVENTS
 from revenue_os.models import WriteApproval, WriteRequest
-
 from tests.conftest import test_engine  # noqa: F401
 
 
@@ -39,7 +38,7 @@ async def db_session(test_engine):
         yield db
 
 
-NOW = datetime(2026, 8, 30, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 8, 30, 12, 0, tzinfo=UTC)
 
 
 def _valid_kwargs() -> dict:
@@ -113,8 +112,8 @@ async def test_create_approval_rejects_same_approver_twice(db_session):
 
 async def test_consume_approval_fresh_marks_consumed(db_session):
     from revenue_os.services.sea.write_approvals import (
-        create_approval,
         consume_approval,
+        create_approval,
     )
     row = await create_approval(db_session, **_valid_kwargs())
     consumed = await consume_approval(
@@ -132,8 +131,8 @@ async def test_consume_approval_fresh_marks_consumed(db_session):
 async def test_consume_approval_already_consumed_raises(db_session):
     from revenue_os.services.sea.write_approvals import (
         ApprovalConsumed,
-        create_approval,
         consume_approval,
+        create_approval,
     )
     row = await create_approval(db_session, **_valid_kwargs())
     await consume_approval(
@@ -156,8 +155,8 @@ async def test_consume_approval_already_consumed_raises(db_session):
 async def test_consume_approval_expired_raises(db_session):
     from revenue_os.services.sea.write_approvals import (
         ApprovalExpired,
-        create_approval,
         consume_approval,
+        create_approval,
     )
     row = await create_approval(db_session, **_valid_kwargs())
     # Jump 25h forward: well past the 24h expiry
@@ -175,8 +174,8 @@ async def test_consume_approval_expired_raises(db_session):
 async def test_consume_approval_wrong_action_raises(db_session):
     from revenue_os.services.sea.write_approvals import (
         ApprovalActionMismatch,
-        create_approval,
         consume_approval,
+        create_approval,
     )
     row = await create_approval(db_session, **_valid_kwargs())
     with pytest.raises(ApprovalActionMismatch):
@@ -209,8 +208,8 @@ async def test_consume_approval_unknown_id_raises(db_session):
 
 async def test_record_request_and_mark_executed_emits_audit(db_session):
     from revenue_os.services.sea.write_approvals import (
-        create_approval,
         consume_approval,
+        create_approval,
         mark_executed,
         record_request,
     )

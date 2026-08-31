@@ -15,7 +15,6 @@ from core.sea.customer_hmac import (
     same_rotation,
 )
 
-
 KEY = b"phase0-master-key-32-bytes-long!"
 
 

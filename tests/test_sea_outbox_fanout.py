@@ -28,7 +28,6 @@ from revenue_os.services.sea.outbox_fanout import (
     unregister_subscriber,
 )
 
-
 # ── Subscriber registry tests (no DB) ──────────────────────────────────
 
 

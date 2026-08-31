@@ -5,7 +5,7 @@ orders: 24h, products: 7d, shipping_rates: 7d, market_assumptions: 30d.
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from core.sea.freshness import (
     THRESHOLDS_HOURS,
@@ -13,8 +13,7 @@ from core.sea.freshness import (
     is_stale,
 )
 
-
-NOW = datetime(2026, 8, 30, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 8, 30, 12, 0, tzinfo=UTC)
 
 
 def test_thresholds_match_spec():

@@ -19,10 +19,9 @@ the bridge validates it at the Pydantic layer.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Optional
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -98,7 +97,7 @@ async def update_status(
     hypothesis_id: UUID,
     *,
     new_status: str,
-    now: Optional[datetime] = None,
+    now: datetime | None = None,
 ) -> HypothesisLedgerORM:
     """Update the status field. Closes the hypothesis (sets closed_at)
     if new_status != 'open'."""
@@ -107,7 +106,7 @@ async def update_status(
             f"status must be one of {sorted(VALID_STATUSES)}, got {new_status!r}"
         )
     if now is None:
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
     row = (await db.execute(
         select(HypothesisLedgerORM).where(HypothesisLedgerORM.id == hypothesis_id)
     )).scalar_one_or_none()
@@ -146,7 +145,7 @@ async def attach_evidence(
 async def get_hypothesis(
     db: AsyncSession,
     hypothesis_id: UUID,
-) -> Optional[HypothesisRecord]:
+) -> HypothesisRecord | None:
     """Return the hypothesis as a Pydantic record (or None if missing)."""
     row = (await db.execute(
         select(HypothesisLedgerORM).where(HypothesisLedgerORM.id == hypothesis_id)

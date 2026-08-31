@@ -48,7 +48,6 @@ except Exception:
 # `from .diagnostics import get_sea_tenant` imports keep working.
 from api.sea.auth import get_sea_tenant  # noqa: E402,F401
 
-
 # Note: the diagnostic router is mounted under "/api/sea" by api/main.py
 # (see app.include_router). We deliberately do NOT set a prefix here so
 # the effective path is /api/sea/diagnostics/... and NOT

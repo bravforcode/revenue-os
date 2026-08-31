@@ -7,7 +7,7 @@ input_fingerprint is stable across runs.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from core.sea.metrics import MetricInput, compute, unit_cost
@@ -33,7 +33,7 @@ def _inp() -> MetricInput:
         variable_ad_cost=Decimal("40.00"),
         contribution_before_ad_cost=Decimal("200.00"),
         attributed_order_count=10,
-        computed_at=datetime(2026, 8, 30, 12, 0, tzinfo=timezone.utc),
+        computed_at=datetime(2026, 8, 30, 12, 0, tzinfo=UTC),
     )
 
 
@@ -60,8 +60,9 @@ def test_formulas_match_spec_l131_141():
 
 def test_no_llm_no_random_imports():
     # Static check: this module + its callers must not import LLM/random.
-    import core.sea.metrics as m
     import inspect
+
+    import core.sea.metrics as m
     src = inspect.getsource(m)
     assert "import random" not in src
     assert "anthropic" not in src
@@ -85,7 +86,7 @@ def test_zero_orders_means_none_break_even():
         variable_ad_cost=Decimal("0"),
         contribution_before_ad_cost=Decimal("0"),
         attributed_order_count=0,
-        computed_at=datetime(2026, 8, 30, 12, 0, tzinfo=timezone.utc),
+        computed_at=datetime(2026, 8, 30, 12, 0, tzinfo=UTC),
     )
     out = compute(inp)
     # break_even_cac is None when attributed_order_count == 0

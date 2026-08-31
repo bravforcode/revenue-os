@@ -15,16 +15,13 @@ call is the bridge between Phase 1 (intake) and Phase 2 (decision).
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from typing import Sequence
+from datetime import UTC, datetime
 
 try:
-    from revenue_os.core.sea.idempotency import compute_batch_checksum
     from revenue_os.core.sea.intake import (
         IntakeResult,
         default_reporting_config,
     )
-    from revenue_os.schemas_pkg.sea_proof_to_profit import Decision
     from revenue_os.services.sea.decision_engine import (
         TenantDecision,
         decide,
@@ -33,12 +30,10 @@ try:
         PRICE_PER_DIAGNOSTIC_THB,
     )
 except Exception:
-    from core.sea.idempotency import compute_batch_checksum
     from core.sea.intake import (
         IntakeResult,
         default_reporting_config,
     )
-    from schemas_pkg.sea_proof_to_profit import Decision
     from services.sea.decision_engine import (
         TenantDecision,
         decide,
@@ -60,7 +55,7 @@ def intake_and_decide(
     appropriate audit event.
     """
     if now is None:
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
     cfg = default_reporting_config()
     orders = list(intake.orders)
     products = list(intake.products)
@@ -79,6 +74,7 @@ def fingerprint_intake(intake: IntakeResult) -> str:
     drift between runs). Content-sensitive: same order_count with
     different order content produces a different fingerprint."""
     import json
+
     from core.sea.idempotency import compute_batch_checksum
     # Use the same canonicalization as the idempotency module so the
     # fingerprint is a true content hash, not a metadata hash.
@@ -97,7 +93,7 @@ def fingerprint_intake(intake: IntakeResult) -> str:
                 "idempotency_key": p.idempotency_key(),
             }
         )
-    canonical = json.dumps(
+    json.dumps(
         rows_payload,
         sort_keys=True,
         separators=(",", ":"),

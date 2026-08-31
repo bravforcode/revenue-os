@@ -22,9 +22,8 @@ Phase 5+ follow-ups:
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Optional
+from dataclasses import dataclass
+from datetime import UTC, datetime
 
 
 @dataclass(frozen=True)
@@ -40,7 +39,7 @@ class CalendarQuarter:
             raise ValueError(f"year out of plausible range, got {self.year!r}")
 
     @classmethod
-    def from_date(cls, dt: datetime) -> "CalendarQuarter":
+    def from_date(cls, dt: datetime) -> CalendarQuarter:
         return cls(year=dt.year, quarter=(dt.month - 1) // 3 + 1)
 
     def __str__(self) -> str:
@@ -84,12 +83,12 @@ class PaymentQuotaTracker:
     def channels_used(
         self,
         tenant_id: str,
-        quarter: Optional[CalendarQuarter] = None,
-        now: Optional[datetime] = None,
+        quarter: CalendarQuarter | None = None,
+        now: datetime | None = None,
     ) -> set[str]:
         """Return the set of channels already paid in this quarter."""
         if quarter is None:
-            quarter = CalendarQuarter.from_date(now or datetime.now(tz=timezone.utc))
+            quarter = CalendarQuarter.from_date(now or datetime.now(tz=UTC))
         with self._lock:
             return set(self._by_quarter.get((tenant_id, quarter), set()))
 
@@ -116,7 +115,7 @@ class PaymentQuotaTracker:
             used.add(event.channel)
             self._events.append(event)
 
-    def reset(self, tenant_id: Optional[str] = None) -> None:
+    def reset(self, tenant_id: str | None = None) -> None:
         """Test helper: clear all state (optionally scoped to a tenant)."""
         with self._lock:
             if tenant_id is None:

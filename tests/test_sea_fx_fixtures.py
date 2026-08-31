@@ -11,8 +11,8 @@ from decimal import Decimal
 
 import pytest
 
-from revenue_os.core.sea.fx_fixtures import lookup, list_pairs, fixture_observed_at
 from revenue_os.core.sea.currency import assert_iso4217
+from revenue_os.core.sea.fx_fixtures import fixture_observed_at, list_pairs, lookup
 
 
 def test_lookup_same_currency_returns_one():

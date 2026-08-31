@@ -12,15 +12,14 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-import pytest
 import pytest_asyncio
 
 from revenue_os.core.sea.audit_chain import ALL_EVENTS
 from revenue_os.models import ImportBatch
 from revenue_os.services.sea.diagnostic_queue import DiagnosticQueue
 from revenue_os.services.sea.pricing import (
-    CostBreakdown,
     PRICE_PER_DIAGNOSTIC_THB,
+    CostBreakdown,
     break_even_diagnostics,
     compute_delivery_cost,
     compute_diagnostic_margin,
@@ -29,7 +28,6 @@ from revenue_os.worker.tasks.sea_paid_diagnostic import (
     DEFAULT_COST,
     sea_paid_diagnostic,
 )
-
 from tests.conftest import test_engine  # noqa: F401
 
 

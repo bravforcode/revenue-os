@@ -15,15 +15,12 @@ even if the API guard somehow let it through (defense in depth).
 """
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
-from typing import Optional
+from datetime import UTC, datetime
 
 try:
     from revenue_os.core.sea.policy.approval import (
         STAGE_3_APPROVER_ROLES,
-        STAGE_3_WRITE_APPROVAL_EXPIRY,
         TwoPersonApproval,
     )
     from revenue_os.core.sea.stage_gate import (
@@ -35,7 +32,6 @@ try:
 except Exception:
     from core.sea.policy.approval import (
         STAGE_3_APPROVER_ROLES,
-        STAGE_3_WRITE_APPROVAL_EXPIRY,
         TwoPersonApproval,
     )
     from core.sea.stage_gate import (
@@ -83,15 +79,15 @@ class WriteScopeCheck:
     allowed: bool
     action: str
     reason: str = ""
-    approver_1: Optional[str] = None
-    approver_2: Optional[str] = None
-    expires_at: Optional[datetime] = None
+    approver_1: str | None = None
+    approver_2: str | None = None
+    expires_at: datetime | None = None
 
 
 def assert_writable(
     action: str,
     approval: TwoPersonApproval,
-    now: Optional[datetime] = None,
+    now: datetime | None = None,
 ) -> WriteScopeCheck:
     """Layer 2 service guard. Raises on rejection; returns on success.
 
@@ -110,7 +106,7 @@ def assert_writable(
             f"{sorted(STAGE_3_WRITE_ALLOWLIST)}"
         )
     if now is None:
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
     try:
         approval.assert_valid_for(STAGE_3_APPROVER_ROLES, now)
     except Exception as exc:
@@ -131,7 +127,7 @@ def make_stage3_approval(
     approver_tenant_owner: str,
     approver_graxia_operator: str,
     requester: str,
-    approved_at: Optional[datetime] = None,
+    approved_at: datetime | None = None,
 ) -> TwoPersonApproval:
     """Convenience: build a Stage-3 two-person approval with 24h expiry.
 

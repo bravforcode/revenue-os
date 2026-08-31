@@ -12,8 +12,10 @@ These tests run without Postgres (env-driven, no DB write).
 """
 from __future__ import annotations
 
-import os
 import importlib
+import os
+from datetime import UTC
+
 import pytest
 
 
@@ -108,11 +110,11 @@ def test_token_scope_drift_attack_is_rejected():
     cfg = mod.ShopifyOAuthConfig.from_env()
     client = mod.ShopifyOAuthClient(cfg)
 
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
     malicious = mod.ShopifyTokenSet(
         access_token="x", refresh_token="y",
         scope=("shopify.orders.read", "write_orders"),  # write_orders != read scope
-        expires_at=datetime.now(tz=timezone.utc) + timedelta(hours=1),
+        expires_at=datetime.now(tz=UTC) + timedelta(hours=1),
     )
     with pytest.raises(mod.ShopifyOAuthConfigError) as exc_info:
         client.assert_token_unchanged_scopes(malicious)

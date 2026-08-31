@@ -19,10 +19,10 @@ import hmac
 import time
 
 import pytest
+from graxia.packages.revenue_os.db import get_db
 from httpx import ASGITransport, AsyncClient
 
 from graxia.services.revenue_os_api.app import create_app  # noqa: F401  # see note
-from graxia.packages.revenue_os.db import get_db
 
 # NOTE: We use the standalone `api.main.create_app` because
 # `graxia.services.revenue_os_api.app.create_app` is the legacy shim

@@ -18,46 +18,42 @@ from __future__ import annotations
 import base64
 import os
 from datetime import UTC, datetime, timedelta
-from typing import Optional
 
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-from cryptography.hazmat.primitives import hashes
 
 try:
+    from revenue_os.core.sea.audit_chain import (
+        PII_ACCESSED,
+        PII_PURGED,
+    )
     from revenue_os.core.sea.policy.pii_quarantine import (
         DEFAULT_RETENTION,
         HARD_CAP_RETENTION,
         PiiApproval,
         assert_can_create,
     )
-    from revenue_os.core.sea.audit_chain import (
+    from revenue_os.models import PiiQuarantine as PiiQuarantineORM
+    from revenue_os.models import PiiWorkflowRegistry as PiiWorkflowRegistryORM
+except Exception:
+    from core.sea.audit_chain import (
         PII_ACCESSED,
         PII_PURGED,
     )
-    from revenue_os.models import PiiQuarantine as PiiQuarantineORM
-    from revenue_os.models import PiiWorkflowRegistry as PiiWorkflowRegistryORM
-    from revenue_os.services.audit_helpers import record_audit
-except Exception:
     from core.sea.policy.pii_quarantine import (
         DEFAULT_RETENTION,
         HARD_CAP_RETENTION,
         PiiApproval,
         assert_can_create,
     )
-    from core.sea.audit_chain import (
-        PII_ACCESSED,
-        PII_PURGED,
-    )
     from models import PiiQuarantine as PiiQuarantineORM
     from models import PiiWorkflowRegistry as PiiWorkflowRegistryORM
-    from services.audit_helpers import record_audit
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-
-_MASTER_KEY_CACHE: Optional[bytes] = None
+_MASTER_KEY_CACHE: bytes | None = None
 _SALT = b"graxia-sea-pii-master-v1"
 
 

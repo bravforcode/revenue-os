@@ -11,13 +11,8 @@ Asserts:
 """
 from __future__ import annotations
 
-import time
-from datetime import datetime, timezone
-
-import jwt
 import pytest
 from fastapi import HTTPException
-
 
 # ── Unit tests for resolve_sea_tenant_for_user (no FastAPI needed) ────
 
@@ -29,7 +24,8 @@ async def test_resolve_tenant_returns_tuple_dict(monkeypatch):
 
     # Patch the local name bound at the call site (api.sea.auth
     # imported the function via try/except into its module namespace).
-    fake = lambda uid: ("t-acme", "Acme Co", "starter")
+    def fake(uid):
+        return ("t-acme", "Acme Co", "starter")
     monkeypatch.setattr(
         "revenue_os.api.sea.auth.get_tenant_for_user",
         fake, raising=True,
@@ -47,7 +43,8 @@ async def test_resolve_tenant_no_membership_raises_403(monkeypatch):
     """User without tenant -> 403."""
     from revenue_os.api.sea.auth import resolve_sea_tenant_for_user
 
-    fake = lambda uid: None
+    def fake(uid):
+        return None
     monkeypatch.setattr(
         "revenue_os.api.sea.auth.get_tenant_for_user",
         fake, raising=True,
@@ -73,8 +70,8 @@ async def test_resolve_tenant_missing_user_id_raises_401():
 def test_get_sea_tenant_reexported_from_diagnostics():
     """Phase 4 endpoints import get_sea_tenant from api.sea.diagnostics.
     The real-auth version lives in api.sea.auth. Verify the re-export."""
-    from api.sea.diagnostics import get_sea_tenant as get_sea_tenant_diag
     from api.sea.auth import get_sea_tenant as get_sea_tenant_auth
+    from api.sea.diagnostics import get_sea_tenant as get_sea_tenant_diag
     # Same callable (function objects are compared by identity).
     assert get_sea_tenant_diag is get_sea_tenant_auth
 

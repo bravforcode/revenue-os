@@ -16,7 +16,7 @@ Asserts:
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -33,7 +33,7 @@ def _make_report(tenant_id: str = "t-1", batch_id: str | None = None,
         schema_version=Report.SCHEMA_VERSION,
         tenant_id=tenant_id,
         decision=decision,
-        generated_at=datetime.now(tz=timezone.utc).isoformat(),
+        generated_at=datetime.now(tz=UTC).isoformat(),
         reporting_currency="THB",
         fact={"row_counts": {"orders": 10}, "completeness": {"orders": 1.0}},
         assumption={"pricing_action": "hold", "pricing_reason": "OK"},
@@ -119,9 +119,9 @@ def sea_app(db_session):
     so we mount them on a fresh app to keep the dependency tree small.
     """
     from fastapi import FastAPI
-    from api.sea.reports import router as reports_router
-    from api.sea.auth import get_sea_tenant
     from graxia.packages.revenue_os.db import get_db
+
+    from api.sea.reports import router as reports_router
 
     app = FastAPI(title="SEA Reports Test App")
 
