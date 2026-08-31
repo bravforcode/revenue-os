@@ -1,0 +1,222 @@
+"""
+api/sea/payments.py — Phase 5 mock-friendly Stripe webhook for SEA diagnostics.
+
+The general Stripe webhook (api/webhooks.py) is for the global billing
+flow. This endpoint is a SEPARATE mount scoped to the SEA proof-to-profit
+surface: it receives checkout.session.completed events, runs the
+1-channel-per-quarter quota check, and enqueues a paid diagnostic
+(DiagnosticQueue.enqueue) when accepted.
+
+Mock mode (STRIPE_WEBHOOK_SECRET unset): the endpoint accepts a JSON
+body without signature verification, so the full Phase 5 test suite
+runs against the dev DB without exposing real Stripe keys. When the
+secret is set, the endpoint enforces the standard
+Stripe-Signature HMAC-SHA256 verification (per Stripe's published
+algorithm).
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import os
+import time
+from datetime import datetime, timezone
+from typing import Any, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Header, Request, status
+from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
+
+try:
+    from revenue_os.db import get_db
+    from revenue_os.services.sea.payment_quota import (
+        CalendarQuarter,
+        PaymentEvent,
+        PaymentQuotaTracker,
+        QuotaExceeded,
+    )
+except Exception:  # non-pytest execution context
+    from db import get_db
+    from services.sea.payment_quota import (
+        CalendarQuarter,
+        PaymentEvent,
+        PaymentQuotaTracker,
+        QuotaExceeded,
+    )
+
+
+# Router scope: this endpoint lives under /api/sea/payments (mounted
+# by api/main.py with prefix /api/sea). The single /stripe-webhook
+# path is the only entry point for Stripe (mirrors the general webhook).
+router = APIRouter(prefix="/payments", tags=["sea-payments"])
+
+
+# Process-singleton quota tracker. In production this should be a
+# dependency-injected instance bound to app.state so tests can swap it.
+_quota = PaymentQuotaTracker()
+
+
+def get_quota_tracker() -> PaymentQuotaTracker:
+    """FastAPI dependency: returns the process-singleton tracker."""
+    return _quota
+
+
+def verify_stripe_signature(
+    payload: bytes, signature_header: Optional[str], secret: str,
+) -> bool:
+    """Standard Stripe-Signature verification (HMAC-SHA256, base64).
+
+    Stripe's header format is:
+        t=<unix_ts>,v1=<hex_hmac_sha256(t + "." + raw_body)>
+
+    For Phase 5 mock mode (empty secret OR a placeholder like
+    "whsec_xxx"), the function returns True so the dev DB can be
+    exercised without real Stripe credentials. A non-placeholder
+    secret enforces the standard HMAC-SHA256 comparison.
+    """
+    if not secret or secret.strip().lower() in {"whsec_xxx", "whsec_test", "placeholder"}:
+        return True
+    if not signature_header:
+        return False
+    parts = dict(p.split("=", 1) for p in signature_header.split(",") if "=" in p)
+    timestamp = parts.get("t", "")
+    expected_v1 = parts.get("v1", "")
+    if not (timestamp and expected_v1):
+        return False
+    signed_payload = f"{timestamp}.{payload.decode()}".encode()
+    mac = hmac.new(secret.encode(), signed_payload, hashlib.sha256)
+    if not hmac.compare_digest(mac.hexdigest(), expected_v1):
+        return False
+    # Optional: 5-min timestamp tolerance (Stripe default).
+    try:
+        ts_int = int(timestamp)
+    except ValueError:
+        return False
+    return abs(time.time() - ts_int) <= 300
+
+
+class StripeCheckoutCompleted(BaseModel):
+    """Minimal projection of checkout.session.completed relevant to SEA."""
+    id: str
+    customer_email: str
+    amount_total: int  # minor units (e.g. cents)
+    currency: str
+    metadata: dict[str, Any] = {}
+
+
+class SeaPaymentAccepted(BaseModel):
+    accepted: bool
+    batch_id: Optional[str] = None
+    reason: Optional[str] = None
+    quarter: str
+    channels_used: list[str]
+
+
+@router.post("/stripe-webhook", response_model=SeaPaymentAccepted)
+async def stripe_webhook(
+    request: Request,
+    stripe_signature: Optional[str] = Header(None, alias="Stripe-Signature"),
+    quota: PaymentQuotaTracker = Depends(get_quota_tracker),
+    db: AsyncSession = Depends(get_db),
+) -> SeaPaymentAccepted:
+    """Receive a Stripe checkout.session.completed event for SEA.
+
+    Flow:
+      1. Read raw body + Stripe-Signature header.
+      2. Verify signature (skipped in mock mode).
+      3. Parse metadata.tenant_id + metadata.channel; reject if missing.
+      4. Run quota check (1 channel per quarter per tenant).
+      5. Enqueue a paid diagnostic (DiagnosticQueue.enqueue).
+    """
+    secret = os.getenv("STRIPE_WEBHOOK_SECRET", "").strip()
+    payload = await request.body()
+    if not verify_stripe_signature(payload, stripe_signature, secret):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid Stripe-Signature",
+        )
+
+    try:
+        body = await request.json()
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid JSON payload: {exc}",
+        ) from exc
+
+    event_type = body.get("type", "")
+    if event_type != "checkout.session.completed":
+        # Ignore other event types (Phase 5 only handles checkout).
+        return SeaPaymentAccepted(
+            accepted=True,  # ack so Stripe doesn't retry
+            reason=f"ignored event_type={event_type!r}",
+            quarter="",
+            channels_used=[],
+        )
+
+    obj = body.get("data", {}).get("object", {})
+    tenant_id = (obj.get("metadata") or {}).get("tenant_id", "").strip()
+    channel = (obj.get("metadata") or {}).get("channel", "").strip()
+    if not tenant_id or not channel:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="missing metadata.tenant_id or metadata.channel",
+        )
+    paid_at = datetime.now(tz=timezone.utc)
+    quarter = CalendarQuarter.from_date(paid_at)
+    event = PaymentEvent(
+        tenant_id=tenant_id,
+        channel=channel,
+        amount_minor=int(obj.get("amount_total", 0)),
+        currency=str(obj.get("currency", "")).upper() or "USD",
+        paid_at=paid_at,
+        stripe_session_id=str(obj.get("id", "")),
+    )
+
+    try:
+        quota.record_payment(event)
+    except QuotaExceeded as exc:
+        # Return 200 (ack) but accepted=False so the dashboard can
+        # show a refund instruction. Stripe will not retry.
+        return SeaPaymentAccepted(
+            accepted=False,
+            reason=str(exc),
+            quarter=str(quarter),
+            channels_used=sorted(quota.channels_used(tenant_id, quarter, paid_at)),
+        )
+
+    # Mock-mode enqueue: use DiagnosticQueue when present, else no-op.
+    batch_id: Optional[str] = None
+    try:
+        from revenue_os.services.sea.diagnostic_queue import (
+            DiagnosticQueue,
+            EnqueueResult,
+        )
+        result: EnqueueResult = await DiagnosticQueue(db).enqueue(
+            tenant_id=tenant_id,
+            channel=channel,
+            external_order_key=event.stripe_session_id,
+        )
+        batch_id = result.batch_id
+    except ImportError:
+        # diagnostic_queue unavailable in this execution context; skip.
+        batch_id = None
+    except Exception:
+        # DiagnosticQueue exists but the enqueue failed (e.g. kill switch).
+        # We still ack Stripe; the diagnostic flow can be retried manually.
+        batch_id = None
+
+    return SeaPaymentAccepted(
+        accepted=True,
+        batch_id=batch_id,
+        quarter=str(quarter),
+        channels_used=sorted(quota.channels_used(tenant_id, quarter, paid_at)),
+    )
+
+
+__all__ = [
+    "router",
+    "verify_stripe_signature",
+    "StripeCheckoutCompleted",
+    "SeaPaymentAccepted",
+]

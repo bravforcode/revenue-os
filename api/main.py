@@ -123,6 +123,14 @@ def create_app() -> FastAPI:
         sea_writes_router, prefix="/api/sea", tags=["sea-writes"]
     )
 
+    # Phase 5 SEA Stripe webhook (separate mount; not under sea_diagnostics).
+    from graxia.packages.revenue_os.api.sea.payments import (
+        router as sea_payments_router,
+    )
+    app.include_router(
+        sea_payments_router, prefix="/api/sea", tags=["sea-payments"]
+    )
+
     @app.get("/health")
     async def health():
         return {"status": "ok", "service": "revenue-os"}
