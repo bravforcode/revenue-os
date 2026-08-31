@@ -97,7 +97,7 @@ def test_db_schema_has_6_new_tables_and_audit_hash_chain():
                     )
                 ).scalar()
                 assert version in (
-                    "004_sea_phase0", "005_sea_phase4",
+                    "004_sea_phase0", "005_sea_phase4", "006_sea_phase6_leg_state",
                 ), f"alembic head is {version}, expected 004_sea_phase0 or later"
                 for tbl in (
                     "revenue_os_stage_gates",
