@@ -105,6 +105,9 @@ def sea_app(db_session):
 
 @pytest.fixture
 async def sea_client(sea_app):
+    """Async HTTPX client with quota reset before each test."""
+    from revenue_os.api.sea.payments import get_quota_tracker
+    get_quota_tracker().reset(tenant_id="t-internal-proof")
     transport = ASGITransport(app=sea_app)
     async with AsyncClient(transport=transport, base_url="http://testserver") as client:
         yield client

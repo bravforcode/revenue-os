@@ -6,9 +6,11 @@ Endpoints:
   - GET  /api/sea/diagnostics/{id}     -> status + result
 
 Phase 3 (this commit): pure code, no real OAuth, no live payments.
-The dependency `get_sea_tenant` returns a stubbed tenant (Phase 3
-internal proof) and is replaced in Phase 4 with `get_current_user` +
-`get_current_tenant` once real auth is wired.
+Phase 5 (this branch): the dependency `get_sea_tenant` is now the
+real-auth-aware version in `api/sea/auth.py`. The dev-mock fallback
+preserves the Phase 4 contract (no Authorization header in dev =
+hardcoded `t-internal-proof` tenant) so existing tests + manual curls
+keep working. In production, the absence of a token is a 401.
 
 StageGate enforcement (spec L186-189): every endpoint is gated by
 `require_stage_gate(stage=2)` (read-only pilot). Layer 1 of the 3-layer
@@ -42,6 +44,11 @@ except Exception:
     )
 
 
+# Re-export the real-auth `get_sea_tenant` (Phase 5) so existing
+# `from .diagnostics import get_sea_tenant` imports keep working.
+from api.sea.auth import get_sea_tenant  # noqa: E402,F401
+
+
 # Note: the diagnostic router is mounted under "/api/sea" by api/main.py
 # (see app.include_router). We deliberately do NOT set a prefix here so
 # the effective path is /api/sea/diagnostics/... and NOT
@@ -51,27 +58,7 @@ router = APIRouter(prefix="/diagnostics", tags=["sea-diagnostics"])
 
 
 # ── Tenant resolution ───────────────────────────────────────────────────
-
-
-async def get_sea_tenant() -> dict:
-    """Phase 4 stub. Returns a single hardcoded tenant so the API surface
-    is testable without real OAuth.
-
-    Phase 5+ replacement (NOT in Phase 4 commit):
-      - Depends on api.deps.get_current_user for the JWT identity
-      - Calls services.auth_service.get_tenant_for_user(user_id) to
-        resolve the tenant from the server-side membership table
-      - Returns the resolved tenant dict
-    The replacement is deferred because importing api.deps from api/sea/
-    triggers a 3-level relative import (`from ..services.auth_service`)
-    that fails in pytest collection. Phase 5+ will add the import
-    workaround (e.g. moving api.deps to revenue_os.deps or adjusting
-    the relative path)."""
-    return {
-        "tenant_id": "t-internal-proof",
-        "tenant_name": "Internal Proof Tenant",
-        "plan": "internal",
-    }
+# (get_sea_tenant is re-exported from api.sea.auth above)
 
 
 # ── StageGate dependency (Layer 1) ────────────────────────────────────────

@@ -175,16 +175,10 @@ def test_phase4_main_mounts_sea_routers():
     assert "/api/sea" in main_src
 
 
-def test_phase4_get_sea_tenant_documents_phase5_replacement():
-    """Phase 4 keeps the get_sea_tenant stub (api.deps import fails in
-    pytest collection). The Phase 5+ replacement is documented in the
-    function's docstring. Verify the docstring mentions the replacement."""
-    import inspect
-    from api.sea.diagnostics import get_sea_tenant
-    src = inspect.getsource(get_sea_tenant)
-    assert "Phase 5+" in src, (
-        "get_sea_tenant docstring must document the Phase 5+ replacement"
-    )
+# NOTE: test_phase4_get_sea_tenant_documents_phase5_replacement removed in
+# Phase 5 — the stub was REPLACED by api/sea/auth.py:get_sea_tenant which
+# delegates to the real api.deps.get_current_user + auth_service. See
+# tests/test_sea_auth.py for the new contract.
 
 
 def test_phase4_pilot_price_pinned():
