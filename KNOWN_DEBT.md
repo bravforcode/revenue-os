@@ -131,3 +131,77 @@ missed. All fixed in git commit --amend of efe33d5:
   - Nit #6: Removed swallowed try/except around the SEA mount in
     api/main.py; now fails loudly at startup if the router import
     breaks.
+
+## Phase 5 (Mock-First, 2026-08-31)
+
+Tagged at the same commit chain (no new tag — per-item commits land
+on master). Mock-friendly infra ready for the real Phase 5+ rollout
+when Shopify partner app + Stripe test mode + Vault are provisioned.
+
+### Block A — Mock-First Infrastructure
+
+- [x] Shopify OAuth scaffold (services/sea/shopify_oauth.py)
+  - Env-driven config; `SHOPIFY_API_KEY` unset -> mock mode
+  - 4 spec read scopes pinned (drift raises fail-closed)
+  - HMAC webhook verifier (mock bypass when secret is empty / placeholder)
+  - 10 tests (services/sea/shopify_oauth.py + tests/test_sea_shopify_oauth.py)
+- [x] SEA Stripe webhook + 1-channel-per-quarter quota
+  - services/sea/payment_quota.py: PaymentQuotaTracker (per-tenant, per-quarter, thread-safe)
+  - api/sea/payments.py: /api/sea/payments/stripe-webhook (quota + enqueue)
+  - 18 tests (test_sea_payment_quota.py + test_sea_stripe_webhook.py)
+- [x] Secrets backend abstraction (services/sea/secrets.py)
+  - EnvBackend now (default; reads ENCRYPTION_KEY)
+  - VaultBackend stub (Phase 5+ when VAULT_ADDR provisioned)
+  - 9 tests (test_sea_secrets_backend.py)
+
+### Block B — Deferred-In-Code Items
+
+- [x] get_sea_tenant real-auth wire (api/sea/auth.py)
+  - Delegates to api.deps.get_current_user + auth_service.get_tenant_for_user
+  - Dev-mock fallback (no token + APP_ENV=development)
+  - Production = 401 when no token
+  - 5 tests (test_sea_auth.py)
+- [x] PDF/CSV/JSON report delivery (api/sea/reports.py + services/sea/report_store.py)
+  - GET /api/sea/reports (list)
+  - GET /api/sea/reports/{batch_id}/{json|csv|pdf}
+  - 13 tests (test_sea_report_endpoints.py)
+- [x] 2-person approval wiring at consume-time
+  - services/sea/write_approvals.py:consume_approval_for_tenant now
+    re-validates the stored TwoPersonApproval role pair
+  - 6 tests (test_sea_consume_role_pair.py)
+- [x] HypothesisRecord bridge (services/sea/hypothesis.py)
+  - to_record / from_record / create / update_status / attach_evidence / get
+  - 10 tests (test_sea_hypothesis.py)
+- [x] Transactional outbox fan-out (services/sea/outbox_fanout.py)
+  - 4 SEA write events (write.{requested,approved,rejected,executed})
+  - In-process subscriber registry (mock); real Celery wiring in Phase 6+
+  - 10 tests (test_sea_outbox_fanout.py)
+- [x] Resilience tests (replay/concurrent/audit corruption/chaos)
+  - 7 tests (test_sea_resilience.py)
+
+### Block C — Legacy File Cleanup
+
+- [x] Removed 16 dead files (temp_*.py/ps1 + DEEP_RESEARCH_REPORT.md +
+  SHOPIFY_SEA_TRUST_LAUNCH.md + Meta/ worktree metadata). Local backup
+  at C:\revenue_os\backup\legacy_*.zip (NOT version-controlled).
+- [x] .gitignore additions: .freebuff/, backup/*.zip, backup/*.tar.gz, *.log
+- [ ] 26 active legacy files retained (dashboard, scripts, services,
+  worker/tasks, tests) — these are linked together and not dead;
+  Phase 6+ refactor target.
+
+## Phase 5+ (Real Integration — BLOCKED on infra)
+
+- [ ] Real Shopify partner app credentials (SHOPIFY_API_KEY + SECRET)
+  → set, restart, mock mode flips off automatically.
+- [ ] Stripe test mode (sk_test_* + webhook URL)
+  → swap STRIPE_WEBHOOK_SECRET from "whsec_xxx" placeholder.
+- [ ] Vault (VAULT_ADDR + VAULT_TOKEN)
+  → currently raises SecretsBackendError; set both to flip to VaultBackend.
+- [ ] DATABASE_READONLY_URL for Layer 3 of 3-layer read-only enforcement
+  → migrations are idempotent (Base.metadata.create_all).
+- [ ] BoT API key OR explicit "stay fixtures" decision
+  → FX_RATES still in core/sea/fx_fixtures.py.
+- [ ] Real PDF rendering (reportlab vs weasyprint)
+  → mock currently returns text-formatted PDF placeholder.
+- [ ] Wire SEA write events into the existing process_outbox Celery task
+  → subscribers list is the in-process mock.

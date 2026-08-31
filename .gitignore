@@ -22,3 +22,11 @@ celerybeat.pid
 dashboard/node_modules/
 dashboard/.next/
 dashboard/package-lock.json
+
+# Local agent worktrees + research state (not part of the codebase)
+.freebuff/
+# Backup tarballs (local recovery only; not version-controlled)
+backup/*.zip
+backup/*.tar.gz
+# Output logs from scratch / ad-hoc scripts
+*.log
