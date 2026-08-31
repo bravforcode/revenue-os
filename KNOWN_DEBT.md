@@ -205,3 +205,31 @@ when Shopify partner app + Stripe test mode + Vault are provisioned.
   → mock currently returns text-formatted PDF placeholder.
 - [ ] Wire SEA write events into the existing process_outbox Celery task
   → subscribers list is the in-process mock.
+
+## Phase 6 (auto-post pattern adaptation, 2026-08-31)
+
+Patterns cherry-picked from C:\auto-post\backend (FastAPI + Celery
++ SQLAlchemy content ops pipeline):
+
+- [x] Skip-if-done semantics (services/sea/skip_if_done.py)
+  - Pattern: C:\auto-post\backend\models\social.py:ReelQueueItem +
+    backend\tasks\content_engine_tasks.py:_publish_reel lines 537-578
+  - Per-platform id stored in result.per_platform_ids (JSONB)
+  - should_skip_leg() returns True when id is already set
+  - fold_leg_results() is atomic (any leg failure -> no partial commit)
+  - 29 tests (test_sea_skip_if_done.py)
+- [x] 5-state machine (pending | uploading | executed | rejected | failed)
+  - Pattern: ReelQueueItem.status with 'uploading' intermediate state
+  - migration 006_sea_phase6_leg_state extends ck_write_request_status
+  - 9 tests (test_sea_leg_state.py)
+- [x] sea_write_publisher Celery worker (worker/tasks/sea_write_publisher.py)
+  - Pattern: publish_reel_task (max_retries=2, default_retry_delay=60)
+  - Plain async function (no decorator) + worker/celery_app.py binding
+  - Phase 6 mock: _mock_published_id returns deterministic per-platform id
+  - 9 tests (test_sea_write_publisher.py)
+- [ ] Real SeaShopifyClient wiring (Phase 7+) — replace _mock_published_id
+  with a call to SeaShopifyClient.{post_product_draft, post_market_config_draft, post_campaign_draft}
+- [ ] Multi-leg actions (Phase 7+) — register per-action platform lists
+  (e.g. shopify.product_price_draft -> [shopify, tiktok] for cross-posting)
+- [ ] Celery retry-with-backoff wiring (Phase 7+) — bind sea_write_publisher
+  as a Celery task with max_retries=2 + default_retry_delay=60 + raise self.retry
