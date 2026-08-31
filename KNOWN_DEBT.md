@@ -185,9 +185,39 @@ when Shopify partner app + Stripe test mode + Vault are provisioned.
   SHOPIFY_SEA_TRUST_LAUNCH.md + Meta/ worktree metadata). Local backup
   at C:\revenue_os\backup\legacy_*.zip (NOT version-controlled).
 - [x] .gitignore additions: .freebuff/, backup/*.zip, backup/*.tar.gz, *.log
-- [ ] 26 active legacy files retained (dashboard, scripts, services,
-  worker/tasks, tests) — these are linked together and not dead;
-  Phase 6+ refactor target.
+- [x] Removed 6 confirmed-orphan legacy files (commit pending):
+  - services/escrow_service.py (no importers)
+  - services/penalty_guard.py (no importers; imported only by dead task)
+  - services/live_payout_pull.py (no importers)
+  - worker/tasks/escrow_auto_approve.py (not wired to celery_app.py)
+  - worker/tasks/payout_recon_sweep.py (not wired)
+  - worker/tasks/penalty_guard_sweep.py (not wired)
+  - Local backup at C:\revenue_os\backup\orphan_*.zip
+- [x] 13 active dashboard files verified live (authContext used by
+  Sidebar/layout/AppShell/AuthGuard/login)
+- [x] 3 active scripts files verified (manually invoked utilities)
+- [x] core/thai_tax.py verified active (imported by services/payout_recon.py)
+- [x] finance/payout_recon.py + finance/payout_csv.py verified active
+  (used by worker/tasks/payout_recon.py + worker/tasks/payout_csv_import.py)
+- [ ] 8 pre-existing modified files in api/* and dashboard/* NOT
+  touched (per user "leave alone" choice). Phase 7+ refactor target.
+
+## Test Isolation (pre-existing, not introduced by Phase 0-6)
+
+- [ ] test_sea_intake_service.py::test_intake_and_decide_with_fresh_orders_returns_go
+  FAILS on pristine master (Phase 3 commit 5abaf90). Returns
+  Decision.GATHER_DATA when it expects Decision.GO. Pre-existing
+  bug; Phase 0-6 did not introduce it. When this test fails mid-suite
+  it leaves a WriteRequest / ImportBatch in the DB; downstream
+  tests that share state (e.g. test_sea_stripe_webhook) inherit the
+  pollution and fail with state-dependent assertions. Defense-in-depth
+  autouse `_reset_quota_tracker_every_test` fixture added in
+  test_sea_stripe_webhook.py mitigates the in-memory singleton case
+  but does not solve the DB-state case.
+- Workaround for now: run test_sea_stripe_webhook.py standalone, or
+  skip test_sea_intake_service.py in the failing order. Full fix
+  requires bisecting the test_sea_intake_service.py failure (out of
+  scope for Phase 0-6).
 
 ## Phase 5+ (Real Integration — BLOCKED on infra)
 
