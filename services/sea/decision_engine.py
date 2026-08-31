@@ -83,13 +83,10 @@ def _per_order_metric(
         tax_native = order.tax
     else:
         # Convert each component via pinned FX.
-        order.cogs * fx_to_reporting
         item_subtotal_native = order.item_subtotal * fx_to_reporting
         cogs_native = order.cogs * fx_to_reporting
-        order.payment_fee * fx_to_reporting
         shipping_native = order.shipping_charged * fx_to_reporting
         discounts_native = order.discounts * fx_to_reporting
-        order.refunds * fx_to_reporting
         tax_native = order.tax * fx_to_reporting
     # Use item_subtotal net of discounts + shipping + tax as net_collected.
     net_collected = (

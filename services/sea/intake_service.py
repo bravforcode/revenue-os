@@ -73,8 +73,6 @@ def fingerprint_intake(intake: IntakeResult) -> str:
     to prove the report was generated from this exact input (no silent
     drift between runs). Content-sensitive: same order_count with
     different order content produces a different fingerprint."""
-    import json
-
     from core.sea.idempotency import compute_batch_checksum
     # Use the same canonicalization as the idempotency module so the
     # fingerprint is a true content hash, not a metadata hash.
@@ -93,10 +91,4 @@ def fingerprint_intake(intake: IntakeResult) -> str:
                 "idempotency_key": p.idempotency_key(),
             }
         )
-    json.dumps(
-        rows_payload,
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-    )
     return compute_batch_checksum(rows_payload)
