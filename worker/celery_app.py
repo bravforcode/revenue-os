@@ -100,6 +100,11 @@ def create_revenue_os_celery_app(settings) -> Celery:
             # via the in-process DiagnosticQueue, not Celery). Phase 3+ may
             # add a beat entry for daily margin recompute.
             "revenue_os.worker.tasks.sea_paid_diagnostic",
+            # sea_write_publisher: Phase 6 per-leg skip-if-done publisher
+            # (pattern from C:\auto-post\backend\tasks\content_engine_tasks.py:
+            # _publish_reel). Bound but no beat_schedule: writers fire it
+            # directly from api/sea/writes.py:/execute (Phase 6+).
+            "revenue_os.worker.tasks.sea_write_publisher",
         ],
 
         # Beat Schedule (24/7 Automation)

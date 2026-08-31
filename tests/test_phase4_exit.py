@@ -104,13 +104,17 @@ def test_phase4_db_schema_has_2_new_tables():
                         )
                     ).scalar()
                     assert exists == 1, f"table {tbl} does not exist"
-                # alembic head
-                version = (
-                    await conn.execute(
-                        text("SELECT version_num FROM alembic_version")
+                    # alembic head. Phase 6 added 006_sea_phase6_leg_state
+                    # to extend ck_write_request_status with 'uploading';
+                    # the head is now 006, not 005.
+                    version = (
+                        await conn.execute(
+                            text("SELECT version_num FROM alembic_version")
+                        )
+                    ).scalar()
+                    assert version == "006_sea_phase6_leg_state", (
+                        f"alembic head is {version}"
                     )
-                ).scalar()
-                assert version == "005_sea_phase4", f"alembic head is {version}"
         finally:
             await eng.dispose()
 
