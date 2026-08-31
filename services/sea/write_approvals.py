@@ -39,7 +39,15 @@ try:
     from revenue_os.models import WriteApproval as WriteApprovalORM
     from revenue_os.models import WriteRequest as WriteRequestORM
     from revenue_os.services.audit_helpers import record_audit
-except Exception:
+    from revenue_os.services.sea.skip_if_done import (
+        STATUS_CHOICES as _WRITE_REQ_STATUS_CHOICES,
+        STATUS_EXECUTED,
+        STATUS_FAILED,
+        STATUS_REJECTED,
+        STATUS_UPLOADING,
+        assert_status_valid as _assert_status_valid,
+    )
+except Exception:  # non-pytest execution context
     from core.sea.audit_chain import (
         WRITE_APPROVED,
         WRITE_EXECUTED,
@@ -57,6 +65,14 @@ except Exception:
     from models import WriteApproval as WriteApprovalORM
     from models import WriteRequest as WriteRequestORM
     from services.audit_helpers import record_audit
+    from services.sea.skip_if_done import (
+        STATUS_CHOICES as _WRITE_REQ_STATUS_CHOICES,
+        STATUS_EXECUTED,
+        STATUS_FAILED,
+        STATUS_REJECTED,
+        STATUS_UPLOADING,
+        assert_status_valid as _assert_status_valid,
+    )
 
 
 class ApprovalError(Exception):
@@ -324,7 +340,7 @@ async def mark_executed(
     response."""
     if now is None:
         now = datetime.now(tz=UTC)
-    request_row.status = "executed"
+    request_row.status = STATUS_EXECUTED
     request_row.completed_at = now
     request_row.result = result
     await db.flush()
@@ -341,11 +357,115 @@ async def mark_executed(
     )
 
 
+async def mark_uploading(
+    db: AsyncSession,
+    request_row: WriteRequestORM,
+) -> None:
+    """Phase 6: transition the row to 'uploading' before any leg fires.
+
+    Pattern adapted from C:\auto-post\backend\tasks\content_engine_tasks.py:
+    _publish_reel (line 516: row.status = 'uploading' before commit).
+    Combined with mark_leg_executed / mark_leg_failed below, the
+    final state is the result of fold_leg_results() — atomic
+    (any leg failure rolls back to 'failed').
+    """
+    _assert_status_valid(STATUS_UPLOADING)
+    request_row.status = STATUS_UPLOADING
+    await db.flush()
+
+
+async def mark_leg_executed(
+    db: AsyncSession,
+    request_row: WriteRequestORM,
+    *,
+    platform: str,
+    published_id: str,
+    now: datetime | None = None,
+) -> None:
+    """Phase 6: record a single platform leg's success.
+
+    Appends (or overwrites) ``result.per_platform_ids[platform]`` and
+    flips the row to 'executed' when all legs have a published id
+    (or have been skipped). The decision of "all legs done" is
+    computed by the caller via fold_leg_results before this call.
+    """
+    if not platform or not published_id:
+        raise ValueError(
+            f"mark_leg_executed requires non-empty platform + published_id "
+            f"(got platform={platform!r}, published_id={published_id!r})"
+        )
+    if now is None:
+        now = datetime.now(tz=UTC)
+    result = dict(request_row.result or {})
+    per_platform_ids = dict(result.get("per_platform_ids") or {})
+    per_platform_ids[platform] = published_id
+    result["per_platform_ids"] = per_platform_ids
+    request_row.result = result
+    request_row.status = STATUS_EXECUTED
+    request_row.completed_at = now
+    await db.flush()
+    await record_audit(
+        db,
+        event_type=WRITE_EXECUTED,
+        message=(
+            f"write.leg.executed: {platform} -> {published_id} "
+            f"for action={request_row.action} tenant={request_row.tenant_id}"
+        ),
+        metadata={
+            "approval_id": request_row.approval_id,
+            "action": request_row.action,
+            "tenant_id": request_row.tenant_id,
+            "platform": platform,
+            "published_id": published_id,
+        },
+    )
+
+
+async def mark_failed(
+    db: AsyncSession,
+    request_row: WriteRequestORM,
+    *,
+    reason: str,
+    now: datetime | None = None,
+) -> None:
+    """Phase 6: transition the row to 'failed' with a rejected_reason.
+
+    Per fold_leg_results atomic semantics, any leg failure flips the
+    whole row to 'failed' (the partial per_platform_ids from earlier
+    iterations is rolled back — see skip_if_done.fold_leg_results).
+    """
+    if not reason:
+        raise ValueError("mark_failed requires a non-empty reason")
+    if now is None:
+        now = datetime.now(tz=UTC)
+    request_row.status = STATUS_FAILED
+    request_row.completed_at = now
+    request_row.rejected_reason = reason
+    await db.flush()
+    await record_audit(
+        db,
+        event_type=WRITE_REJECTED,
+        message=(
+            f"write.failed: {request_row.action} for tenant={request_row.tenant_id}: {reason}"
+        ),
+        metadata={
+            "approval_id": request_row.approval_id,
+            "action": request_row.action,
+            "tenant_id": request_row.tenant_id,
+            "reason": reason,
+        },
+    )
+
+
 __all__ = [
     "create_approval",
     "consume_approval",
+    "consume_approval_for_tenant",
     "record_request",
     "mark_executed",
+    "mark_uploading",
+    "mark_leg_executed",
+    "mark_failed",
     "ApprovalError",
     "ApprovalMissing",
     "ApprovalConsumed",

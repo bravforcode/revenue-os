@@ -1588,7 +1588,7 @@ class WriteRequest(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "status IN ('pending','executed','rejected','failed')",
+            "status IN ('pending','uploading','executed','rejected','failed')",
             name="ck_write_request_status",
         ),
         Index("ix_write_request_tenant", "tenant_id"),
