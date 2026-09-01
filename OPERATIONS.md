@@ -1,0 +1,385 @@
+# OPERATIONS.md — Revenue OS Runbook
+
+This document covers day-2 operations: how to deploy, roll back, debug, and
+recover from the common failure modes of the Revenue OS + SEA proof-to-profit
+surface.
+
+If you are a first-time operator, read the [Architecture](#architecture) section
+first to understand the moving parts, then come back to the runbook.
+
+---
+
+## Table of contents
+- [Architecture](#architecture)
+- [Environment variables](#environment-variables)
+- [Local development](#local-development)
+- [Production deployment](#production-deployment)
+- [Rollback procedures](#rollback-procedures)
+- [Kill switch](#kill-switch)
+- [Common failure modes](#common-failure-modes)
+- [Audit chain verification](#audit-chain-verification)
+- [On-call checklist](#on-call-checklist)
+
+---
+
+## Architecture
+
+```
++-----------------+     HTTP/JSON     +-----------------+
+|   Dashboard     |----------------->|   FastAPI app   |
+|   (Next.js)     |                   |   (api/main.py) |
++-----------------+                   +--------+--------+
+                                                 |
+                  +--------------+--------------+--------------+
+                  v              v              v              v
+         +-------------+ +-------------+ +-------------+ +-------------+
+         | api/sea/    | | api/        | | api/         | | api/         |
+         | diagnostics | | orders/     | | products/    | | webhooks/    |
+         | reports     | | customers/  | | subscriptions| | billing/     |
+         | payments    | | campaigns/  | |              | |              |
+         | writes      | | webhooks/   | |              | |              |
+         +------+------+ +------+------+ +------+------+ +------+------+
+                |
+                v
+         +-------------+       +-------------+
+         | services/sea|------>|   Celery    |
+         |             |       |   (worker)  |
+         +-------------+       +------+------+
+                                     |
+                                     v
+                            +----------------+
+                            |  Redis 7       |
+                            |  (broker +     |
+                            |   result store)|
+                            +----------------+
+```
+
+Components:
+
+| Component | Where | Restart? | Notes |
+|---|---|---|---|
+| `postgres:16` | docker-compose | yes | alembic migration applied on every boot |
+| `redis:7` | docker-compose | yes | broker + result store |
+| `api/main.py` | uvicorn | yes | mounts all routers |
+| `worker/entrypoint` | celery worker | yes | per-queue concurrency |
+| `worker/celery_app.py` beat | celery beat | yes | runs scheduled tasks |
+| Next.js dashboard | `cd dashboard && bun run dev` | yes | separate port (3000) |
+
+---
+
+## Environment variables
+
+### Required for any environment
+
+| Var | Example | Purpose |
+|---|---|---|
+| `DATABASE_URL` | `postgresql+asyncpg://graxia:graxia@localhost:5432/graxia_dev` | primary DB |
+| `CELERY_BROKER_URL` | `redis://localhost:6379/1` | celery queue |
+| `CELERY_RESULT_BACKEND` | `redis://localhost:6379/2` | celery results |
+| `REDIS_URL` | `redis://localhost:6379/0` | app cache + locks |
+| `ENCRYPTION_KEY` | `pl36yqqi8nHd605vMMWSSoCLfIIxOMBOpcI2SM88Q88=` (base64 32 bytes) | AES-GCM PII master key |
+| `APP_ENV` | `development` / `staging` / `production` | controls 401 vs dev-mock |
+
+### Optional / Phase 5+ mock defaults
+
+| Var | Default (mock) | Real (when set) |
+|---|---|---|
+| `SHOPIFY_API_KEY` | empty | partner-app key |
+| `SHOPIFY_API_SECRET` | empty | partner-app secret |
+| `SHOPIFY_WEBHOOK_SECRET` | `whsec_xxx` placeholder | real webhook HMAC secret |
+| `STRIPE_SECRET_KEY` | `sk_test_xxx` | real Stripe key |
+| `STRIPE_WEBHOOK_SECRET` | `whsec_xxx` | real Stripe webhook secret |
+| `VAULT_ADDR` | empty | `https://vault.graxia.local:8200` |
+| `VAULT_TOKEN` | empty | AppRole token |
+| `FX_USD_THB` | `35.5` | live rate from BoT API |
+
+`SHOPIFY_SCOPES` defaults to the 4 spec read scopes; drift raises
+fail-closed at config load.
+
+`SHOPIFY_REDIRECT_URI` must match the partner app's whitelisted redirect.
+
+### Generation
+
+```bash
+# 32-byte base64 master key
+python -c "import os, base64; print(base64.b64encode(os.urandom(32)).decode())"
+```
+
+---
+
+## Local development
+
+```powershell
+cd C:\revenue_os
+copy .env.example .env
+docker compose up -d
+docker compose exec -T postgres psql -U graxia -d graxia_dev -c "CREATE DATABASE revenue_os_test;"
+uv sync --extra dev
+uv run alembic upgrade head
+uv run uvicorn api.main:app --reload    # API
+cd C:\ ; uv run --project C:\revenue_os python -m celery -A revenue_os.worker.entrypoint:app worker --loglevel=info
+cd C:\ ; uv run --project C:\revenue_os python -m celery -A revenue_os.worker.entrypoint:app beat --loglevel=info
+cd dashboard; bun install; bun run dev  # dashboard
+```
+
+Smoke test:
+
+```powershell
+curl http://localhost:8000/health
+curl http://localhost:8000/api/sea/diagnostics/nonexistent -i  # expect 404 (tenant auth)
+```
+
+Run tests:
+
+```powershell
+uv run pytest tests/test_sea_*.py -q       # SEA surface only
+uv run pytest tests/ -q                    # full suite (needs PG + Redis)
+```
+
+---
+
+## Production deployment
+
+### Pre-flight
+
+```bash
+# 1. Database ready?
+docker compose exec postgres pg_isready -U graxia
+
+# 2. Alembic head matches latest version?
+uv run alembic current
+uv run alembic heads        # should match (no branches)
+
+# 3. Stage gate active?
+uv run python -c "from revenue_os.core.sea.stage_gate import get_active; print(get_active())"
+# Expected: stage 0 (foundation) at minimum. Stage 2 (paid diagnostic) for
+# production tenant onboarding.
+
+# 4. Audit chain integrity?
+uv run python -c "from revenue_os.services.audit_helpers import verify_chain; print(verify_chain())"
+# Expected: True.
+```
+
+### Cutover
+
+1. Pull code, freeze new diagnostic enqueues by setting `STAGE=kill` (see [Kill switch](#kill-switch))
+2. Apply migration: `uv run alembic upgrade head`
+3. Restart API: `systemctl restart revenue_os_api`
+4. Restart workers: `systemctl restart revenue_os_celery_beat revenue_os_celery_worker`
+5. Verify with smoke test (above)
+6. Disarm kill switch
+
+### Migration rollback
+
+`alembic downgrade -1` is the standard SQL rollback. For the SEA-specific
+migrations:
+
+| Migration | Downgrade | Data loss risk |
+|---|---|---|
+| 004_sea_phase0 | drops 6 tables + audit hash chain columns | HIGH (audit data lost) |
+| 005_sea_phase4 | drops write_approvals + write_requests | HIGH (write history lost) |
+| 006_sea_phase6_leg_state | drop+recreate ck_write_request_status | none (constraint only) |
+
+**Do not downgrade 004 or 005 without a backup.** Take a `pg_dump` first.
+
+---
+
+## Rollback procedures
+
+### "We just deployed, things are broken"
+
+1. **Revert the code**: `git revert HEAD~0..HEAD` and redeploy.
+2. **DB schema**: if the migration ran and you need to roll back, use
+   `alembic downgrade -1`. For SEA migrations, see the table above.
+3. **Workers**: `systemctl restart revenue_os_celery_beat
+   revenue_os_celery_worker` to drain in-flight tasks.
+4. **Audit chain**: a rollback CAN break the hash chain. After a
+   rollback, run `verify_chain()` and accept the gap or
+   `rebuild_chain_from_snapshot()` (only if you have a known-good
+   snapshot from before the deploy).
+
+### "A specific phase is misbehaving"
+
+Use the **per-phase disable** switches (env-driven, no code change):
+
+| Phase | Disable by |
+|---|---|
+| 0 (foundation) | revert migration 004 — strong recommendation, not for casual use |
+| 1 (internal proof) | remove `STAGE=1` row from `revenue_os_stage_gates` table |
+| 2 (paid diagnostic) | set `STAGE=kill` (kill switch) |
+| 3 (read-only pilot) | set `STAGE=1` or `STAGE=kill` |
+| 4 (write distribution) | revoke all `revenue_os_write_approvals` rows + `STAGE=2` |
+| 5 (real integration) | unset `SHOPIFY_API_KEY`, `STRIPE_SECRET_KEY`, `VAULT_ADDR` |
+
+### "Tenant is making writes we don't want"
+
+Disable writes for one tenant without affecting others:
+
+```sql
+-- Revoke all active approvals for tenant
+UPDATE revenue_os_write_approvals
+SET status = 'revoked'
+WHERE tenant_id = 't-bad' AND status = 'active';
+
+-- Then disable write distribution per-tenant (Phase 6+; track in write_tenants)
+```
+
+### "PII is at risk (encryption key compromised)"
+
+1. **Generate new key**: `python -c "import base64, os; print(base64.b64encode(os.urandom(32)).decode())"`
+2. **Re-encrypt** all PII quarantine rows with the new key (Phase 6+ — track in pii_workflow_registry).
+3. **Update env**: `ENCRYPTION_KEY=<new>`, restart API + workers.
+4. **Audit**: review `revenue_os_audit_logs` for any `pii.quarantine` events
+   with the old key. (These would be decryptable with the old key, which
+   is now useless.)
+
+Old PII rows are unrecoverable without the old key. **Back up the key in
+Vault before rotation.**
+
+---
+
+## Kill switch
+
+Phase 2 includes a hard-stop kill switch that prevents new diagnostic
+enqueues when the rolling 3-delivered-diagnostic margin drops below
+`PAUSE_MARGIN` (currently 0.10 = 10%).
+
+```python
+from revenue_os.services.sea.diagnostic_queue import DiagnosticQueue
+from decimal import Decimal
+
+q = DiagnosticQueue()
+# Record 3 losses
+q.record_margin(Decimal("-0.05"))
+q.record_margin(Decimal("-0.05"))
+q.record_margin(Decimal("-0.05"))
+
+# The next enqueue() returns EnqueueResult(accepted=False, reason="kill_switch_active")
+print(q.check_kill())  # True
+q.arm_kill_switch()     # Persist the arm across the worker pool boundary
+
+# Restore
+q.disarm_kill_switch()
+```
+
+Note: in Phase 2 the kill switch is per-process (in-memory). Phase 3+
+will persist to a `revenue_os_kill_switches` table with cross-worker
+visibility. Until then, the arm/disarm call only affects the current
+process.
+
+---
+
+## Common failure modes
+
+### "API returns 500: Cannot correctly sort tables: revenue_os_ai_drafts / revenue_os_approvals cycle"
+
+This is a known FK cycle. **Do not drop the constraints** — that would
+break referential integrity for `Approval` and `AIDraft`. The cycle is
+benign for queries; it only affects `drop_all()`. Workaround in tests:
+conftest catches `CircularDependencyError` and continues (tables persist).
+
+### "Stripe webhook returns 400: Invalid Stripe-Signature"
+
+`STRIPE_WEBHOOK_SECRET` is set to a real value (not `whsec_xxx`). Either:
+- The Stripe dashboard webhook signing secret differs from your env
+- Someone set the env var manually (check `.env` and shell)
+- A test is running in a polluted shell (set
+  `monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", "whsec_xxx")` first)
+
+### "PaymentQuotaTracker says QuotaExceeded on the first payment"
+
+The tracker is a process-singleton and shares state across tests. In
+production this is fine (one process per request handler). In tests,
+add `get_quota_tracker().reset()` in a per-test fixture.
+
+### "Diagnostic returns Decision.BLOCKED but the tenant has orders"
+
+The order's `occurred_at` is more than 24h old. Per spec L129-132
+(freshness rule), stale orders flip the decision to GATHER_DATA. Check
+the source adapter: is it setting `occurred_at` from the platform's
+order timestamp (correct) or from `datetime.now()` (wrong)?
+
+### "Approval consumption returns 410 Gone"
+
+`revenue_os_write_approvals.expires_at < now()`. Approvals expire 24h
+after approval. If a write took longer than 24h to fire, the user must
+re-submit. To extend, change `STAGE_3_WRITE_APPROVAL_EXPIRY` in
+`core/sea/policy/approval.py`.
+
+### "Celery task didn't run"
+
+1. Check `celery_beat` is running: `ps aux | grep celery`
+2. Check the task is registered: `uv run celery -A revenue_os.worker.entrypoint:app inspect registered`
+3. Check the queue: `redis-cli LRANGE celery:default 0 10`
+4. Check worker logs: `journalctl -u revenue_os_celery_worker -f`
+
+---
+
+## Audit chain verification
+
+The audit chain is a SHA-256 hash chain (prev_hash + event_hash per row,
+GENESIS_HASH = sha256("")). Tampering with any row invalidates the
+chain at that point and all rows after it.
+
+```python
+from revenue_os.services.audit_helpers import verify_chain
+ok, broken_at = verify_chain()
+print("ok:", ok, "first broken row:", broken_at)
+```
+
+To re-verify the entire chain in CI (regression test):
+
+```bash
+uv run pytest tests/test_audit_chain_db.py -v
+```
+
+If the chain is broken, you have a few options:
+
+1. **Investigate**: query the broken row (`SELECT * FROM revenue_os_audit_logs
+   WHERE id = ?`). Compare to the surrounding rows.
+2. **Accept the gap**: record the gap in a separate `revenue_os_audit_gaps`
+   table (Phase 6+ work). The verifier skips the gap and reports
+   "ok=True (with gap at row N)".
+3. **Rebuild from snapshot**: if you have a known-good snapshot from
+   before the breach, drop the broken rows + replay from the snapshot.
+   This is a destructive op; requires approval.
+
+---
+
+## On-call checklist
+
+1. **First 30 seconds**: `tail -100 api.log` and `journalctl -u
+   revenue_os_celery_beat -n 50`. Look for stack traces + connection
+   errors.
+2. **If Redis is down**: workers can still read enqueued tasks but not
+   ack them. Restart Redis. The in-flight tasks resume on reconnect.
+3. **If Postgres is down**: API returns 500 for any DB read. Workers
+   retry. After 5 minutes, set kill switch + page DBA.
+4. **If `alembic_version` is behind head**: refuse new deploys. Apply
+   missing migrations manually. Verify `alembic current` matches
+   `alembic heads` after.
+5. **If audit chain is broken**: do NOT deploy. Investigate first;
+   the broken row indicates a code path or operator action that
+   bypassed the standard write path. The chain is the source of
+   truth for "what happened when".
+6. **If `STRIPE_WEBHOOK_SECRET` is the real prod value in `.env`**:
+   this is a credential leak. Rotate the Stripe webhook signing
+   secret in the Stripe dashboard, update `.env`, restart API.
+
+---
+
+## Tags
+
+| Tag | When to cut |
+|---|---|
+| `phase0-sea-foundation` | after migration 004 applied + tests green |
+| `phase1-internal-proof` | after Phase 1 commit, decision engine verified |
+| `phase2-paid-diagnostic` | after Phase 2 commit, kill switch + pricing verified |
+| `phase3-readonly-pilot` | after Phase 3 commit, read-only adapters smoke-tested |
+| `phase4-distribution` | after Phase 4 commit, write distribution + 2-person approval tested |
+| `phase5-mock-infra` | after Phase 5 commit, mock → real flip documented |
+| `phase6-auto-post-pattern` | after Phase 6 commit, skip-if-done verified |
+| `v1.0.0` | when all 5 phases ship + first paying customer onboarded |
+
+Cut a tag with `git tag -a <name> -m "<message>" <commit>` and push
+with `git push --tags`.
