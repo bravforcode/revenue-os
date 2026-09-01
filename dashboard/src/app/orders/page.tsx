@@ -51,6 +51,13 @@ export default function OrdersPage() {
     : data;
 
   const handleExport = () => {
+    // Phase 5+ fix (Bug #18): include status filter and a date
+    // stamp in the filename, not just the page number. The previous
+    // `orders_p${page}.csv` was meaningless when a status filter
+    // was applied (e.g. file says 'p1' but data is 'paid' orders).
+    const date_stamp = new Date().toISOString().slice(0, 10);
+    const status_part = statusFilter ? `_${statusFilter}` : "";
+    const filename = `orders${status_part}_${date_stamp}_p${page}.csv`;
     exportToCSV(
       filtered.map((o) => ({
         id: o.platform_order_id,
@@ -61,7 +68,7 @@ export default function OrdersPage() {
         status: o.status,
         created: o.created_at,
       })),
-      `orders${statusFilter ? `_${statusFilter}` : ""}_p${page}.csv`,
+      filename,
       [
         { key: "id", header: "Order ID" },
         { key: "platform", header: "Platform" },
