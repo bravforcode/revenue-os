@@ -174,3 +174,56 @@ def _resolve_database_url() -> str:
 
 
 DATABASE_URL = _resolve_database_url()
+
+
+# ── Read-only role (Layer 3 of 3-layer defense, spec L266-269) ────────────
+#
+# When DATABASE_READONLY_URL is set, the diagnostic API connects as a
+# Postgres role with SELECT-only privileges on the diagnostic tables.
+# This is the final layer of the read-only enforcement: even if a
+# write slips past Layer 1 (API guard) and Layer 2 (service check),
+# the database refuses the write.
+#
+# Until Phase 5+ provisions the role, the URL is unset and the
+# diagnostic surface uses the same full-privilege URL as the rest of
+# the API. This is documented as a known gap in KNOWN_DEBT.md.
+#
+# To enable in production:
+#   1. CREATE ROLE revenue_os_readonly LOGIN PASSWORD '...';
+#   2. GRANT SELECT ON ALL TABLES IN SCHEMA public TO revenue_os_readonly;
+#   3. SET DATABASE_READONLY_URL=postgresql+asyncpg://readonly:...@host/db
+#   4. Restart the API. Diagnostic endpoints will use the readonly role;
+#      the rest of the API continues to use the full role.
+def _resolve_readonly_database_url() -> str | None:
+    """Return the DATABASE_READONLY_URL if set, else None.
+
+    Returns None (not a default URL) so callers can detect "not
+    configured" and fall back to the full-privilege URL. The spec
+    leaves this opt-in: dev / staging may not have the readonly
+    role provisioned.
+    """
+    return os.getenv("DATABASE_READONLY_URL", "").strip() or None
+
+
+DATABASE_READONLY_URL = _resolve_readonly_database_url()
+
+
+def has_readonly_role_configured() -> bool:
+    """True iff DATABASE_READONLY_URL is set (Layer 3 is enabled).
+
+    Reads the env at call time (not cached) so tests + runtime can
+    set DATABASE_READONLY_URL and observe the result without
+    re-importing. Use this in startup checks + the read-only
+    enforcement code paths to decide whether to log a warning at
+    boot. Production deployments SHOULD have this True.
+    """
+    return bool(_resolve_readonly_database_url())
+
+
+__all__ = [
+    "DATABASE_URL",
+    "DATABASE_READONLY_URL",
+    "has_readonly_role_configured",
+    "get_db",
+    "get_db_session",
+]
