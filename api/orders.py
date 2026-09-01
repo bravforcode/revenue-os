@@ -4,18 +4,19 @@ Production-ready order management with idempotency
 """
 from decimal import Decimal
 from typing import List, Optional
-from uuid import UUID
+from uuid import UUID, uuid4
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_, or_, desc
+from sqlalchemy import select, and_, or_, desc, func
 from pydantic import BaseModel, Field
 
 from ..db import get_db
 from ..models import Order, Product
 from ..enums import OrderStatus
 from ..core.tenant import filter_by_tenant, get_current_tenant, set_tenant_on_instance
+from .deps import get_current_user, require_role
 
 router = APIRouter()
 
@@ -74,7 +75,8 @@ class RevenueSummary(BaseModel):
 @router.post("/", response_model=OrderResponse, status_code=status.HTTP_201_CREATED)
 async def create_order(
     order_data: OrderCreate,
-    db: AsyncSession = Depends(get_db)
+    current_user: dict = Depends(require_role("manager")),
+    db: AsyncSession = Depends(get_db),
 ):
     """Create new order with idempotency check"""
     # Check idempotency
@@ -153,7 +155,8 @@ async def list_orders(
     end_date: Optional[datetime] = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
-    db: AsyncSession = Depends(get_db)
+    current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """List orders with filters and pagination"""
     query = filter_by_tenant(select(Order), Order)
@@ -171,7 +174,7 @@ async def list_orders(
         query = query.where(Order.created_at <= end_date)
 
     # Count total
-    count_query = filter_by_tenant(select(Order.id), Order)
+    count_query = filter_by_tenant(select(func.count(Order.id)), Order)
     if status:
         count_query = count_query.where(Order.status == status)
     if platform:
@@ -184,7 +187,10 @@ async def list_orders(
         count_query = count_query.where(Order.created_at <= end_date)
 
     total_result = await db.execute(count_query)
-    total = len(total_result.scalars().all())
+    # Phase 5+ fix: was `len(total_result.scalars().all())` which
+    # fetched every Order.id row to count them (O(N) bytes over the
+    # wire). `func.count()` lets Postgres return a single integer.
+    total = total_result.scalar() or 0
 
     # Apply pagination
     query = query.order_by(desc(Order.created_at))
@@ -204,11 +210,12 @@ async def list_orders(
 @router.get("/{order_id}", response_model=OrderResponse)
 async def get_order(
     order_id: UUID,
-    db: AsyncSession = Depends(get_db)
+    current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """Get single order by ID"""
     result = await db.execute(
-        select(Order).where(Order.id == order_id)
+        filter_by_tenant(select(Order), Order).where(Order.id == order_id)
     )
     order = result.scalar_one_or_none()
 
@@ -225,11 +232,12 @@ async def get_order(
 async def update_order(
     order_id: UUID,
     update_data: OrderUpdate,
-    db: AsyncSession = Depends(get_db)
+    current_user: dict = Depends(require_role("manager")),
+    db: AsyncSession = Depends(get_db),
 ):
     """Update order status and details"""
     result = await db.execute(
-        select(Order).where(Order.id == order_id)
+        filter_by_tenant(select(Order), Order).where(Order.id == order_id)
     )
     order = result.scalar_one_or_none()
 
@@ -258,11 +266,12 @@ async def update_order(
 @router.delete("/{order_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_order(
     order_id: UUID,
-    db: AsyncSession = Depends(get_db)
+    current_user: dict = Depends(require_role("manager")),
+    db: AsyncSession = Depends(get_db),
 ):
     """Delete order (soft delete via status change)"""
     result = await db.execute(
-        select(Order).where(Order.id == order_id)
+        filter_by_tenant(select(Order), Order).where(Order.id == order_id)
     )
     order = result.scalar_one_or_none()
 
@@ -283,7 +292,8 @@ async def delete_order(
 @router.get("/summary/daily", response_model=RevenueSummary)
 async def get_daily_summary(
     date: Optional[datetime] = None,
-    db: AsyncSession = Depends(get_db)
+    current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """Get daily revenue summary"""
     if date is None:
