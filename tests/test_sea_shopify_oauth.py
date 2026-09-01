@@ -46,20 +46,20 @@ def test_config_from_env_defaults_to_mock():
     assert cfg.api_version == mod.SHOPIFY_DEFAULT_API_VERSION
 
 
-def test_config_rejects_scope_drift():
+def test_config_rejects_scope_drift(monkeypatch):
     """Spec L272-273: a SHOPIFY_SCOPES that does not equal the 4 read
     scopes is a security regression. Must fail-closed at config load."""
-    os.environ["SHOPIFY_SCOPES"] = "shopify.orders.read,read_all"
+    monkeypatch.setenv("SHOPIFY_SCOPES", "shopify.orders.read,read_all")
     mod = _reload_module()
     with pytest.raises(mod.ShopifyOAuthConfigError) as exc_info:
         mod.ShopifyOAuthConfig.from_env()
     assert "drift" in str(exc_info.value).lower()
 
 
-def test_config_with_real_creds_disables_mock():
+def test_config_with_real_creds_disables_mock(monkeypatch):
     """Setting both api_key + api_secret flips is_mock to False."""
-    os.environ["SHOPIFY_API_KEY"] = "test_key"
-    os.environ["SHOPIFY_API_SECRET"] = "test_secret"
+    monkeypatch.setenv("SHOPIFY_API_KEY", "test_key")
+    monkeypatch.setenv("SHOPIFY_API_SECRET", "test_secret")
     mod = _reload_module()
     cfg = mod.ShopifyOAuthConfig.from_env()
     assert cfg.is_mock is False
