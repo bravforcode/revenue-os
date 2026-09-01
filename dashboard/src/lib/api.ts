@@ -184,7 +184,9 @@ export const subscriptions = {
 // ─── Dead Letters ─────────────────────────────────────
 export const deadLetters = {
   list: (params?: { limit?: number }) => {
-    const qs = new URLSearchParams(params as any).toString();
+    // Phase 5+ fix (Bug #10): use cleanParams() so undefined /
+    // null don't serialize as the literal string "undefined".
+    const qs = new URLSearchParams(cleanParams(params)).toString();
     return request<{ dead_letters: any[]; total: number }>(`/api/promptpay/dead-letters${qs ? `?${qs}` : ""}`);
   },
   retry: (id: string) =>

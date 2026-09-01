@@ -79,10 +79,22 @@ async def create_order(
     db: AsyncSession = Depends(get_db),
 ):
     """Create new order with idempotency check"""
-    # Check idempotency
+    # Check idempotency (Phase 5+ fix: scope by tenant so tenant A's
+    # key doesn't collide with tenant B's key — see deep review
+    # Bug #20. Without this, two tenants sharing a common key
+    # pattern (e.g. the same webhook event from a marketplace) would
+    # 409 each other on order creation.)
     if order_data.idempotency_key:
+        tenant_ctx = get_current_tenant()
+        tenant_id_for_check = (
+            getattr(order_data, "tenant_id", None)
+            or (tenant_ctx.tenant_id if tenant_ctx else None)
+        )
         existing = await db.execute(
-            select(Order).where(Order.idempotency_key == order_data.idempotency_key)
+            select(Order).where(
+                Order.idempotency_key == order_data.idempotency_key,
+                Order.tenant_id == tenant_id_for_check,
+            )
         )
         if existing.scalar_one_or_none():
             raise HTTPException(
@@ -155,7 +167,10 @@ async def list_orders(
     end_date: Optional[datetime] = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
-    current_user: dict = Depends(get_current_user),
+    # Phase 5+ fix: prefix with underscore to signal "auth gate only"
+    # (filter_by_tenant reads the tenant from contextvars, not from
+    # the user dict). Lint-cleanup without behavior change.
+    _current_user: dict = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """List orders with filters and pagination"""
@@ -210,7 +225,7 @@ async def list_orders(
 @router.get("/{order_id}", response_model=OrderResponse)
 async def get_order(
     order_id: UUID,
-    current_user: dict = Depends(get_current_user),
+    _current_user: dict = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Get single order by ID"""
@@ -292,7 +307,7 @@ async def delete_order(
 @router.get("/summary/daily", response_model=RevenueSummary)
 async def get_daily_summary(
     date: Optional[datetime] = None,
-    current_user: dict = Depends(get_current_user),
+    _current_user: dict = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Get daily revenue summary"""
