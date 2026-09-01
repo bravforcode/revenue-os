@@ -103,38 +103,15 @@ def sea_app(db_session):
     return app
 
 
-@pytest.fixture(autouse=True)
-def _reset_quota_tracker_every_test():
-    """Reset the module-level PaymentQuotaTracker singleton before EACH test.
-
-    Critical for test isolation when the full suite runs: the tracker
-    is a process-singleton, and other test files (e.g.
-    test_sea_resilience.py) hammer it with parallel payments from
-    worker threads. Without this autouse, a test that runs AFTER
-    the resilience smoke would see a saturated tracker for t-1, t-2,
-    t-3 and fail with accepted=false on the first payment.
-
-    Note: a second reset at teardown catches state leaked by the test
-    itself (e.g. if the test creates a record that other tests would
-    inherit). Tests in this file must NOT depend on state set by a
-    previous test.
-    """
-    from revenue_os.api.sea.payments import get_quota_tracker
-    tracker = get_quota_tracker()
-    tracker.reset()
-    yield
-    tracker.reset()  # teardown: leave singleton clean for next test
+# NOTE: The conftest-level `_reset_sea_singletons` autouse fixture
+# already resets PaymentQuotaTracker before every test. A second
+# local autouse here would be redundant.
 
 
 @pytest.fixture
 async def sea_client(sea_app):
-    """Async HTTPX client. The autouse _reset_quota_tracker_every_test
-    fixture has already reset the singleton before this fixture runs."""
-    # Defensive second reset in case the singleton was mutated between
-    # the autouse reset and the actual HTTP request (e.g. a parallel
-    # async test or a worker thread fired a record_payment).
-    from revenue_os.api.sea.payments import get_quota_tracker
-    get_quota_tracker().reset()
+    """Async HTTPX client. The conftest autouse has already reset
+    the singleton before this fixture runs."""
     transport = ASGITransport(app=sea_app)
     async with AsyncClient(transport=transport, base_url="http://testserver") as client:
         yield client

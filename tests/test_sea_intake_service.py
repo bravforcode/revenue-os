@@ -6,6 +6,7 @@ Phase 2 (decision → TenantDecision). Pure-Python, no DB.
 """
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from revenue_os.core.sea.intake import (
@@ -21,10 +22,25 @@ from revenue_os.services.sea.pricing import (
     PRICE_PER_DIAGNOSTIC_THB,
 )
 
-SAMPLE_ORDERS = """\
-tenant_id,source,external_order_key,occurred_at,source_currency,item_subtotal,discounts,cogs,payment_fee,destination_country,item_quantities,source_version
-t-001,synthetic,o-1,2026-08-30T11:00:00Z,THB,500.00,0,200,15,SG,1,v1
-"""
+
+def _csv_with_age(*, age: timedelta = timedelta(0), key: str = "o-1") -> str:
+    """Build a CSV with one row whose occurred_at = now - age.
+
+    The previous hardcoded `2026-08-30T11:00:00Z` made the test fail
+    once the wall clock passed 2026-08-31T11:00:00Z (orders
+    freshness window per spec is 24h). Dynamic timestamp keeps the
+    test stable across runs regardless of when it's executed.
+    """
+    occurred = (datetime.now(tz=UTC) - age).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return (
+        "tenant_id,source,external_order_key,occurred_at,source_currency,"
+        "item_subtotal,discounts,cogs,payment_fee,destination_country,"
+        "item_quantities,source_version\n"
+        f"t-001,synthetic,{key},{occurred},THB,500.00,0,200,15,SG,1,v1\n"
+    )
+
+
+SAMPLE_ORDERS = _csv_with_age(age=timedelta(0))  # fresh, for default tests
 
 
 def test_price_thb_for_diagnostic():
@@ -34,6 +50,12 @@ def test_price_thb_for_diagnostic():
 
 
 def test_intake_and_decide_with_fresh_orders_returns_go():
+    """Fresh order (occurred_at = now) -> Decision.GO.
+
+    Bug fix: previous hardcoded `2026-08-30T11:00:00Z` made the test
+    fail when run after 2026-08-31T11:00:00Z. Now uses dynamic
+    timestamp via _csv_with_age(age=timedelta(0)).
+    """
     intake = parse_orders_csv(SAMPLE_ORDERS)
     d = intake_and_decide(intake)
     assert d.decision == Decision.GO
@@ -49,10 +71,8 @@ def test_intake_and_decide_with_no_orders_returns_blocked():
 
 
 def test_intake_and_decide_with_stale_orders_returns_gather_data():
-    csv_text = """\
-tenant_id,source,external_order_key,occurred_at,source_currency,item_subtotal,discounts,cogs,payment_fee,destination_country,item_quantities,source_version
-t-001,synthetic,o-stale,2026-08-25T11:00:00Z,THB,500.00,0,200,15,SG,1,v1
-"""
+    """Order 7 days old -> Decision.GATHER_DATA (per spec freshness rule)."""
+    csv_text = _csv_with_age(age=timedelta(days=7), key="o-stale")
     intake = parse_orders_csv(csv_text)
     d = intake_and_decide(intake)
     assert d.decision == Decision.GATHER_DATA

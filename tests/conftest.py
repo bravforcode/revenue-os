@@ -177,3 +177,80 @@ def mock_anthropic_client():
             self.messages = MockMessages()
 
     return MockAnthropicClient()
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Process-singleton reset (defense-in-depth)
+# ─────────────────────────────────────────────────────────────────────
+#
+# Several SEA modules expose module-level singletons:
+#   - revenue_os.api.sea.payments._quota (PaymentQuotaTracker)
+#   - revenue_os.services.sea.outbox_fanout._subscribers
+#   - revenue_os.services.sea.secrets._BACKEND
+#
+# These are shared across the WHOLE test process. Other test files
+# (notably test_sea_resilience.py:test_quota_tracker_concurrent_*)
+# hammer them from worker threads. Without a global reset before each
+# test, a previous test's state leaks into the next one and causes
+# order-dependent failures (e.g. test_sea_stripe_webhook seeing a
+# saturated quota tracker after the resilience smoke).
+#
+# We import lazily inside the fixture to avoid forcing the full SEA
+# stack on collections that don't need it (e.g. test_admin_auth).
+# ─────────────────────────────────────────────────────────────────────
+
+@pytest.fixture(autouse=True)
+def _reset_sea_singletons(monkeypatch):
+    """Reset all SEA module-level singletons + force dev mock secrets.
+
+    Several SEA modules expose module-level singletons:
+      - revenue_os.api.sea.payments._quota (PaymentQuotaTracker)
+      - revenue_os.services.sea.outbox_fanout._subscribers
+      - revenue_os.services.sea.secrets._BACKEND
+
+    These are shared across the WHOLE test process. Other test files
+    (notably test_sea_resilience.py:test_quota_tracker_concurrent_*)
+    hammer them from worker threads. Without a global reset before
+    each test, a previous test's state leaks into the next one and
+    causes order-dependent failures (e.g. test_sea_stripe_webhook
+    seeing a saturated quota tracker after the resilience smoke).
+
+    We import lazily inside the fixture to avoid forcing the full SEA
+    stack on collections that don't need it (e.g. test_admin_auth).
+
+    Additionally, we force a known set of secrets to PLACEHOLDER
+    values so tests run identically regardless of the host shell's
+    environment (the dev machine may have a real STRIPE_WEBHOOK_SECRET
+    set for a different app, which would break the Stripe webhook
+    mock mode here).
+    """
+    # 0. Force mock secrets BEFORE any module-level env reads.
+    monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", "whsec_xxx")
+    monkeypatch.setenv("SHOPIFY_API_KEY", "")
+    monkeypatch.setenv("SHOPIFY_API_SECRET", "")
+    monkeypatch.setenv("VAULT_ADDR", "")
+    monkeypatch.setenv("VAULT_TOKEN", "")
+
+    # 1. PaymentQuotaTracker (api/sea/payments.py)
+    try:
+        from revenue_os.api.sea.payments import get_quota_tracker
+        get_quota_tracker().reset()
+    except (ImportError, AttributeError):
+        pass
+
+    # 2. Outbox subscriber registry (services/sea/outbox_fanout.py)
+    try:
+        from revenue_os.services.sea.outbox_fanout import reset_subscribers
+        reset_subscribers()
+    except (ImportError, AttributeError):
+        pass
+
+    # 3. Secrets backend (services/sea/secrets.py)
+    try:
+        from revenue_os.services.sea.secrets import reset_backend
+        reset_backend()
+    except (ImportError, AttributeError):
+        pass
+
+    yield
+    # No teardown reset — the autouse re-runs on the next test.
