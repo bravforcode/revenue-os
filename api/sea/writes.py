@@ -188,6 +188,52 @@ async def execute_approved_write(
         status="pending",
     )
 
+    # Phase 5+ audit: emit a write.executed event in the same
+    # transaction as the consume. This makes the 2-person approval
+    # action visible in the audit chain alongside the request
+    # lifecycle event. The audit hash chain ensures tampering with
+    # either row breaks verify_chain().
+    from revenue_os.core.sea.audit_chain import (
+        WRITE_EXECUTED as _WRITE_EXECUTED,
+    )
+    from revenue_os.services.audit_helpers import record_audit as _record_audit
+    from revenue_os.services.sea.outbox_fanout import (
+        publish_sea_write_event as _publish_sea,
+    )
+    await _record_audit(
+        db,
+        event_type=_WRITE_EXECUTED,
+        message=(
+            f"write.executed (audit pair): approval_id={consumed.approval_id} "
+            f"action={action} tenant={tenant['tenant_id']}"
+        ),
+        metadata={
+            "approval_id": consumed.approval_id,
+            "action": action,
+            "tenant_id": tenant["tenant_id"],
+            "requester": tenant["tenant_id"],
+            "approver_1": consumed.approver_1,
+            "approver_2": consumed.approver_2,
+            "approved_at": consumed.approved_at.isoformat()
+                if consumed.approved_at else "",
+            "consumed_at": consumed.consumed_at.isoformat()
+                if consumed.consumed_at else "",
+        },
+    )
+    await _publish_sea(
+        db,
+        event_type="write.executed",
+        aggregate_id=consumed.approval_id,
+        tenant_id=tenant["tenant_id"],
+        payload={
+            "approval_id": consumed.approval_id,
+            "action": action,
+            "approver_1": consumed.approver_1,
+            "approver_2": consumed.approver_2,
+            "request_id": str(request_row.id),
+        },
+    )
+
     # Phase 4: mocked execution result. Phase 5+ replaces with the real
     # SeaShopifyClient call (or whichever adapter).
     mocked_result = {
