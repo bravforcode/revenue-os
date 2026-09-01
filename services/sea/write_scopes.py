@@ -112,7 +112,7 @@ def assert_writable(
     except Exception as exc:
         raise ApprovalExpiredOrMissing(
             f"approval invalid for action {action!r}: {exc}"
-        )
+        ) from exc
     return WriteScopeCheck(
         allowed=True,
         action=action,

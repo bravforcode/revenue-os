@@ -74,9 +74,9 @@ async def require_stage_gate_2(
     try:
         await get_active(db, stage=2)
     except StageGateMissing as exc:
-        raise HTTPException(status_code=503, detail=str(exc))
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except StageGateExpired as exc:
-        raise HTTPException(status_code=503, detail=str(exc))
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 # ── Schemas ───────────────────────────────────────────────────────────────
@@ -180,8 +180,8 @@ async def get_diagnostic_status(
 
     try:
         bid = uuid.UUID(batch_id)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="invalid batch_id (not a UUID)")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="invalid batch_id (not a UUID)") from exc
 
     stmt = select(ImportBatch).where(ImportBatch.id == bid)
     row = (await db.execute(stmt)).scalar_one_or_none()

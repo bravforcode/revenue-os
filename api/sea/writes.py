@@ -126,7 +126,7 @@ async def preflight_approval(
         raise HTTPException(
             status_code=400,
             detail={"reason": str(exc)},
-        )
+        ) from exc
     return WritePreflightResponse(
         approval_id=row.approval_id,
         action=row.action,
@@ -169,13 +169,13 @@ async def execute_approved_write(
             requester=tenant["tenant_id"],
         )
     except ApprovalMissing as exc:
-        raise HTTPException(status_code=404, detail={"reason": str(exc)})
+        raise HTTPException(status_code=404, detail={"reason": str(exc)}) from exc
     except ApprovalConsumed as exc:
-        raise HTTPException(status_code=409, detail={"reason": str(exc)})
+        raise HTTPException(status_code=409, detail={"reason": str(exc)}) from exc
     except ApprovalExpired as exc:
-        raise HTTPException(status_code=410, detail={"reason": str(exc)})
+        raise HTTPException(status_code=410, detail={"reason": str(exc)}) from exc
     except ApprovalActionMismatch as exc:
-        raise HTTPException(status_code=400, detail={"reason": str(exc)})
+        raise HTTPException(status_code=400, detail={"reason": str(exc)}) from exc
     action = consumed.action
 
     # Step 3: record the request + fire the mocked write
