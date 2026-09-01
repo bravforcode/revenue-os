@@ -37,20 +37,33 @@ async function request<T>(
   return res.json();
 }
 
+/** Strip undefined/null values so URLSearchParams doesn't serialize them as literal "undefined" strings */
+function cleanParams<T extends Record<string, any>>(obj?: T): Record<string, string> {
+  if (!obj) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v != null && v !== "") out[k] = String(v);
+  }
+  return out;
+}
+
 // ─── Auth ────────────────────────────────────────────
 export const auth = {
   login: (email: string, password: string) =>
-    request<{ access_token: string; token_type: string }>("/auth/login", {
+    request<{ access_token: string; token_type: string; user: any }>("/api/login", {
       method: "POST",
       body: JSON.stringify({ email, password }),
     }),
   register: (data: { email: string; password: string; full_name: string }) =>
-    request<{ id: string; email: string; role: string }>("/auth/register", {
+    request<{ id: string; email: string; role: string }>("/api/register", {
       method: "POST",
       body: JSON.stringify(data),
     }),
   me: () =>
-    request<{ id: string; email: string; full_name: string; role: string }>("/auth/me"),
+    // Phase 5+ shape: flat user object with all fields at top level.
+    // `user` is also present as an alias for backward compatibility
+    // with any in-flight client that still does data.user.
+    request<{ id: string; email: string; name: string; full_name?: string; role: string; tenant_id?: string; user?: any }>("/api/me"),
 };
 
 // ─── Dashboard ────────────────────────────────────────
@@ -70,9 +83,11 @@ export const dashboard = {
 
 // ─── Orders ───────────────────────────────────────────
 export const orders = {
-  list: (params?: { status?: string; platform?: string; limit?: number; offset?: number }) => {
-    const qs = new URLSearchParams(params as any).toString();
-    return request<{ orders: any[]; total: number }>(`/api/orders${qs ? `?${qs}` : ""}`);
+  list: (params?: { status?: string; platform?: string; limit?: number; page_size?: number; page?: number }) => {
+    // Map frontend 'limit' to backend 'page_size' if needed
+    const mapped = params ? { ...params, page_size: params.page_size || params.limit, limit: undefined } : undefined;
+    const qs = new URLSearchParams(cleanParams(mapped)).toString();
+    return request<{ orders: any[]; total: number; page: number; page_size: number }>(`/api/orders${qs ? `?${qs}` : ""}`);
   },
   get: (id: string) => request<any>(`/api/orders/${id}`),
   create: (data: any) =>
@@ -82,12 +97,12 @@ export const orders = {
       method: "PATCH",
       body: JSON.stringify({ status }),
     }),
-};
+}
 
 // ─── Customers ────────────────────────────────────────
 export const customers = {
   list: (params?: { search?: string; limit?: number; offset?: number }) => {
-    const qs = new URLSearchParams(params as any).toString();
+    const qs = new URLSearchParams(cleanParams(params)).toString();
     return request<{ customers: any[]; total: number }>(`/api/customers${qs ? `?${qs}` : ""}`);
   },
   get: (id: string) => request<any>(`/api/customers/${id}`),
@@ -99,7 +114,7 @@ export const customers = {
 // ─── Campaigns ────────────────────────────────────────
 export const campaigns = {
   list: (params?: { status?: string; limit?: number; offset?: number }) => {
-    const qs = new URLSearchParams(params as any).toString();
+    const qs = new URLSearchParams(cleanParams(params)).toString();
     return request<{ campaigns: any[]; total: number }>(`/api/campaigns${qs ? `?${qs}` : ""}`);
   },
   get: (id: string) => request<any>(`/api/campaigns/${id}`),
@@ -117,7 +132,7 @@ export const campaigns = {
 // ─── Approvals ────────────────────────────────────────
 export const approvals = {
   list: (params?: { status?: string; limit?: number }) => {
-    const qs = new URLSearchParams(params as any).toString();
+    const qs = new URLSearchParams(cleanParams(params)).toString();
     return request<{ approvals: any[]; total: number }>(`/api/approvals${qs ? `?${qs}` : ""}`);
   },
   approve: (id: string, data?: { notes?: string }) =>
@@ -135,7 +150,7 @@ export const approvals = {
 // ─── Analytics ────────────────────────────────────────
 export const analytics = {
   revenue: (params?: { start_date?: string; end_date?: string }) => {
-    const qs = new URLSearchParams(params as any).toString();
+    const qs = new URLSearchParams(cleanParams(params)).toString();
     return request<any>(`/api/analytics/revenue${qs ? `?${qs}` : ""}`);
   },
 };
@@ -143,7 +158,7 @@ export const analytics = {
 // ─── Products ─────────────────────────────────────────
 export const products = {
   list: (params?: { category?: string; limit?: number }) => {
-    const qs = new URLSearchParams(params as any).toString();
+    const qs = new URLSearchParams(cleanParams(params)).toString();
     return request<{ products: any[]; total: number }>(`/api/products${qs ? `?${qs}` : ""}`);
   },
   get: (id: string) => request<any>(`/api/products/${id}`),
@@ -152,7 +167,7 @@ export const products = {
 // ─── Webhooks ─────────────────────────────────────────
 export const webhooks = {
   logs: (params?: { limit?: number; status?: string }) => {
-    const qs = new URLSearchParams(params as any).toString();
+    const qs = new URLSearchParams(cleanParams(params)).toString();
     return request<{ events: any[]; total: number }>(`/api/webhooks/log${qs ? `?${qs}` : ""}`);
   },
   stats: () => request<any>("/api/webhooks/log/stats"),
@@ -161,7 +176,7 @@ export const webhooks = {
 // ─── Subscriptions ────────────────────────────────────
 export const subscriptions = {
   list: (params?: { customer_id?: string; status?: string; limit?: number }) => {
-    const qs = new URLSearchParams(params as any).toString();
+    const qs = new URLSearchParams(cleanParams(params)).toString();
     return request<{ subscriptions: any[]; total: number }>(`/api/subscriptions${qs ? `?${qs}` : ""}`);
   },
 };
@@ -181,9 +196,24 @@ export const deadLetters = {
 // ─── Payouts ──────────────────────────────────────────
 export const payouts = {
   export: (platform: string, params?: { start_date?: string; end_date?: string }) => {
-    const qs = new URLSearchParams(params as any).toString();
+    const qs = new URLSearchParams(cleanParams(params)).toString();
     return request<string>(`/api/payouts/export/${platform}${qs ? `?${qs}` : ""}`);
   },
+};
+
+// ─── API Keys ─────────────────────────────────────────
+export const apiKeys = {
+  list: () => request<{ keys: any[] }>("/api/keys"),
+  create: (data: { name: string; scopes: string[] }) =>
+    request<{ id?: string; key: string }>("/api/keys", {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+};
+
+// ─── OAuth2 Clients ─────────────────────────────────
+export const oauthClients = {
+  list: () => request<{ clients: any[] }>("/api/oauth/clients"),
 };
 
 // ─── Health ────────────────────────────────────────────

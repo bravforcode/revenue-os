@@ -46,7 +46,7 @@ def verify_promptpay_callback(body: bytes, signature: str) -> bool:
     if not signature:
         return False
     try:
-        computed = hmac.new(
+        computed = hmac.HMAC(
             secret.encode("utf-8"), body, hashlib.sha256
         ).digest()
         import base64

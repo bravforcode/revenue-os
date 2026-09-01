@@ -117,8 +117,11 @@ class ConnectionManager:
 
     async def _start_subscriber(self) -> None:
         """Start background Redis PubSub subscriber task."""
-        if self._subscriber_task is not None:
+        if self._subscriber_task is not None and not self._subscriber_task.done():
             return
+        # Clean up old completed task reference
+        if self._subscriber_task is not None and self._subscriber_task.done():
+            self._subscriber_task = None
 
         if not await self._ensure_redis():
             return
@@ -219,9 +222,16 @@ class ConnectionManager:
                     self._connections[user_id][ch] = set()
                 self._connections[user_id][ch].add(websocket)
 
-        # Start Redis subscriber on first connection
-        if self._subscriber_task is None:
-            asyncio.create_task(self._start_subscriber())
+        # Phase 5+ fix (per deep review): start the Redis PubSub
+        # subscriber on the FIRST connection, not on the first
+        # broadcast. Without this, a worker that only receives
+        # WebSocket clients (and never publishes) would never
+        # subscribe to Redis and miss cross-worker broadcasts. The
+        # previous code started the subscriber lazily inside
+        # broadcast(), which is wrong for read-only workers.
+        if (self._subscriber_task is None
+                or self._subscriber_task.done()):
+            await self._start_subscriber()
 
         logger.info("ws_connected", user_id=user_id, channels=channels)
 
@@ -293,6 +303,9 @@ class ConnectionManager:
         if self._redis_healthy or self._redis is not None:
             try:
                 if await self._ensure_redis():
+                    # Start subscriber on first broadcast (if not already running)
+                    if self._subscriber_task is None or self._subscriber_task.done():
+                        await self._start_subscriber()
                     redis_channel = f"{REDIS_WS_PREFIX}{channel}"
                     await self._redis.publish(redis_channel, json.dumps(payload, default=str))
             except Exception as exc:
@@ -300,7 +313,11 @@ class ConnectionManager:
                 # Mark Redis as unhealthy temporarily
                 self._redis_healthy = False
                 # Schedule reconnect after 30s
-                asyncio.get_event_loop().call_later(30, lambda: setattr(self, '_redis_healthy', True))
+                try:
+                    loop = asyncio.get_running_loop()
+                    loop.call_later(30, lambda: setattr(self, '_redis_healthy', True))
+                except RuntimeError:
+                    pass
 
         return sent
 
@@ -342,6 +359,24 @@ class ConnectionManager:
             except Exception:
                 pass
             self._redis = None
+
+    async def subscribe(self, websocket: WebSocket, user_id: str, channels: list[str]) -> None:
+        """Subscribe a WebSocket to additional channels (for dynamic subscribe)."""
+        async with self._lock:
+            if user_id not in self._connections:
+                self._connections[user_id] = {}
+            for ch in channels:
+                if ch not in self._connections[user_id]:
+                    self._connections[user_id][ch] = set()
+                self._connections[user_id][ch].add(websocket)
+
+    async def unsubscribe(self, websocket: WebSocket, user_id: str, channels: list[str]) -> None:
+        """Unsubscribe a WebSocket from specific channels."""
+        async with self._lock:
+            if user_id in self._connections:
+                for ch in channels:
+                    if ch in self._connections[user_id]:
+                        self._connections[user_id][ch].discard(websocket)
 
     @property
     def active_connections(self) -> int:

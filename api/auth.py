@@ -78,8 +78,20 @@ async def login_refresh(body: RefreshRequest):
 
 @router.get("/me")
 async def get_me(current_user=Depends(get_current_user)):
-    """Get current user profile."""
-    return {"user": current_user}
+    """Get current user profile.
+
+    Phase 5+ fix (per deep review): the previous shape was
+    `{"user": <user_dict>}`, which forced every client to unwrap
+    the envelope. The dashboard's authContext.tsx was reading
+    `u.user ?? u` defensively because the same `/me` was called
+    from multiple paths and some returned the flat user object.
+
+    We now return the flat user object (with `name`, `email`, `role`,
+    `tenant_id` — the same fields every other dashboard path reads)
+    and ALSO include a `user` alias for backward compatibility with
+    any in-flight client that still does `data.user`.
+    """
+    return {**current_user, "user": current_user}
 
 
 @router.get("/users")

@@ -25,19 +25,19 @@ class DeliveryStatus(StrEnum):
 
 
 class ProductStatus(StrEnum):
-    IDEA = "idea"
-    VALIDATING = "validating"
-    BUILDING = "building"
-    PUBLISHED = "published"
-    IMPROVING = "improving"
-    ARCHIVED = "archived"
+    IDEA = "IDEA"
+    VALIDATING = "VALIDATING"
+    BUILDING = "BUILDING"
+    PUBLISHED = "PUBLISHED"
+    IMPROVING = "IMPROVING"
+    ARCHIVED = "ARCHIVED"
 
 
 class ProductType(StrEnum):
-    LEAD_MAGNET = "lead_magnet"
-    LOW_TICKET = "low_ticket"
-    CORE = "core"
-    SERVICE = "service"
+    LEAD_MAGNET = "LEAD_MAGNET"
+    LOW_TICKET = "LOW_TICKET"
+    CORE = "CORE"
+    SERVICE = "SERVICE"
 
 
 class LeadStatus(StrEnum):

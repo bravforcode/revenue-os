@@ -8,8 +8,6 @@ against the matching local order. Idempotent per settlement ref
 """
 from __future__ import annotations
 
-from typing import Optional
-
 import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,21 +29,39 @@ async def reconcile_payouts(db: AsyncSession, platform: str,
     matched = created = skipped = 0
     for s in settlements:
         ref = s.get("ref")
-        if ref:
-            existing = await db.scalar(select(LedgerEntry).where(
-                LedgerEntry.metadata_["settlement_ref"].astext == ref))
-            if existing is not None:
-                skipped += 1  # already booked for this settlement ref
-                continue
+        if not ref:
+            skipped += 1
+            continue
+        try:
+            payout_cents = int(s["payout_cents"])
+            fee_cents = int(s.get("fee_cents", 0))
+        except (KeyError, TypeError, ValueError):
+            skipped += 1
+            continue
+        if payout_cents < 0 or fee_cents < 0:
+            skipped += 1
+            continue
+
+        existing = await db.scalar(select(LedgerEntry).where(
+            LedgerEntry.metadata_["settlement_ref"].astext == ref,
+            LedgerEntry.metadata_["platform"].astext == platform,
+        ))
+        if existing is not None:
+            skipped += 1  # already booked for this settlement ref
+            continue
+        order_id = s.get("order_id")
+        if order_id is None:
+            skipped += 1
+            continue
         order = await db.scalar(select(Order).where(
             Order.platform == platform,
-            Order.platform_order_id == str(s["order_id"]),
+            Order.platform_order_id == str(order_id),
         ))
         if order is None:
             skipped += 1  # no local order -> cannot book
             continue
         currency = s.get("currency") or order.currency
-        fee = int(s.get("fee_cents", 0))
+        fee = fee_cents
         if fee:
             db.add(LedgerEntry(
                 order_id=order.id, entry_type=LedgerEntryType.FEE,
@@ -55,7 +71,7 @@ async def reconcile_payouts(db: AsyncSession, platform: str,
             ))
         db.add(LedgerEntry(
             order_id=order.id, entry_type=LedgerEntryType.PAYOUT,
-            amount_cents=int(s["payout_cents"]), currency=currency,
+            amount_cents=payout_cents, currency=currency,
             description=f"{platform} payout",
             metadata_={"settlement_ref": ref, "platform": platform},
         ))
@@ -76,6 +92,6 @@ class PayoutProvider:
         raise NotImplementedError
 
 
-def provider_from_env() -> Optional[PayoutProvider]:
+def provider_from_env() -> PayoutProvider | None:
     """Build the configured provider, or None when not configured."""
     return None  # wired at deployment (runbook: payout-reconciliation)
