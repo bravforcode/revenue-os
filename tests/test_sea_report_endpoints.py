@@ -211,16 +211,19 @@ async def test_reports_csv_endpoint(sea_client):
 
 @pytest.mark.anyio
 async def test_reports_pdf_endpoint(sea_client):
-    """/pdf returns a mock-PDF blob (text content) with X-PDF-Mode: mock."""
+    """/pdf returns a real PDF blob (PDF 1.4) with X-PDF-Mode: real."""
     r = _make_report(tenant_id="t-internal-proof", batch_id="b-pdf")
     get_report_store().put(r)
     resp = await sea_client.get("/api/sea/reports/b-pdf/pdf")
     assert resp.status_code == 200
     assert "application/pdf" in resp.headers["content-type"]
-    assert resp.headers["X-PDF-Mode"] == "mock"
-    assert "%PDF-1.4" in resp.text
-    assert "b-pdf" in resp.text  # batch_id in body
-    assert "%EOF" in resp.text
+    assert resp.headers["X-PDF-Mode"] == "real"
+    # The body is a real PDF (PDF 1.4 header + %%EOF).
+    assert resp.text.startswith("%PDF-1.4")
+    assert resp.text.endswith("%%EOF\n")
+    # The PDF body contains the report data.
+    assert "SEA Diagnostic Report" in resp.text
+    assert "t-internal-proof" in resp.text
 
 
 @pytest.mark.anyio
