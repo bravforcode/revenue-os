@@ -71,14 +71,16 @@ async def _make_request(
 
 @pytest.mark.anyio
 async def test_publishes_fresh_request(db_session: AsyncSession):
-    """Pending -> uploading -> executed with mock shopify id."""
+    """Pending -> uploading -> executed with shopify id from the
+    real wire (mock-friendly; no HTTP since SHOPIFY_API_KEY is unset)."""
     row = await _make_request(db_session)
     assert row.status == "pending"
     out = await sea_write_publisher(db_session, request_id=row.id)
     assert out["status"] == "executed"
     assert "shopify" in out["per_platform_ids"]
     assert row.status == STATUS_EXECUTED
-    assert row.result["per_platform_ids"]["shopify"].startswith("gid://shopify/Product/")
+    # The real wire (mock-friendly) returns a ProductVariant gid.
+    assert row.result["per_platform_ids"]["shopify"].startswith("gid://shopify/")
 
 
 @pytest.mark.anyio

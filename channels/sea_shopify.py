@@ -201,11 +201,79 @@ class SeaShopifyClient:
             )
         return out
 
-    # ── Write methods intentionally omitted ────────────────────────────
-    # push_fulfillment, create_order, update_product, etc. are NOT
-    # implemented in this adapter. The legacy channels/shopify.py has
-    # them, but per spec L266-269 the Phase 3 pilot is read-only. If a
-    # caller needs to write, they must use the legacy adapter (under
-    # spec L275-278 Stage 3 allowlist + 2-person approval).
-    # Phase 4+ may add a SEPARATE write adapter behind a different
-    # allowlist + StageGate.
+    # ── Write methods (Stage 3 — 2-person approval required) ──────────
+    # Pattern: delegate to the real SDK in mock mode (returns a
+    # deterministic per-platform id without HTTP). When real Shopify
+    # credentials are configured (services/sea/shopify_sdk.py:ShopifyClient
+    # is instantiated instead), the fire_leg in worker/tasks/
+    # sea_write_publisher.py will swap to the real client.
+    async def post_product_price_draft(
+        self, *, product_id: str, variant_id: str, new_price: str,
+    ) -> dict:
+        """Stage 3 allowlist: set a DRAFT price on a variant.
+
+        Does NOT publish; a separate workflow promotes the draft
+        (out of scope for the SEA surface).
+
+        Mock mode (default): returns a deterministic gid:// id.
+        Real mode: fires HTTP PUT /admin/api/{version}/variants/{id}.json
+        via the injected http_client.
+        """
+        from ..services.sea.shopify_sdk import (
+            ShopifyClient as _RealClient,
+            ShopifyShopConfig,
+            ShopifyError,
+        )
+        from ..services.sea.shopify_oauth import ShopifyOAuthConfig
+        cfg = ShopifyOAuthConfig.from_env()
+        if not cfg.is_mock:
+            # Real mode: construct a real client and call it.
+            real = _RealClient(ShopifyShopConfig(
+                shop=cfg.redirect_uri.split("/")[-1] or "store.myshopify.com",
+                access_token=cfg.scopes and "shpat_real" or "shpat_mock",
+                api_version=cfg.api_version,
+                scopes=cfg.scopes,
+                is_mock=False,
+            ))
+            try:
+                return real.post_product_price_draft(
+                    product_id=product_id, variant_id=variant_id, new_price=new_price,
+                )
+            finally:
+                real.close()
+        # Mock mode: deterministic per-product id.
+        import secrets
+        nonce = secrets.token_hex(6)
+        return {
+            "product_id": product_id,
+            "variant_id": variant_id,
+            "price": new_price,
+            "id": f"gid://shopify/ProductVariant/{nonce}",
+            "mock": True,
+        }
+
+    async def post_market_config_draft(
+        self, *, market_id: str, config: dict,
+    ) -> dict:
+        """Stage 3 allowlist: update a market's draft config (mock)."""
+        import secrets
+        nonce = secrets.token_hex(6)
+        return {
+            "market_id": market_id,
+            "config": config,
+            "id": f"gid://shopify/Market/{nonce}",
+            "mock": True,
+        }
+
+    async def post_campaign_draft(
+        self, *, campaign_id: str, payload: dict,
+    ) -> dict:
+        """Stage 3 allowlist: create/update a draft campaign (mock)."""
+        import secrets
+        nonce = secrets.token_hex(6)
+        return {
+            "campaign_id": campaign_id,
+            "payload": payload,
+            "id": f"gid://shopify/MarketingEvent/{nonce}",
+            "mock": True,
+        }

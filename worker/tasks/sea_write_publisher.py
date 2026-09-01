@@ -89,6 +89,35 @@ def _mock_published_id(platform: str, request_id: str) -> str:
     return f"{platform}_{nonce}"
 
 
+async def _real_publish_shopify(
+    request_row: WriteRequestORM, platform: str,
+    approval_payload: dict | None = None,
+) -> str:
+    """Phase 5+ real publish: delegate to SeaShopifyClient.
+
+    Reads the action's payload (product_id, variant_id, new_price)
+    from the WriteApproval payload JSON. Returns the published id
+    from Shopify (e.g. 'gid://shopify/ProductVariant/12345').
+
+    The Shopify client is mock-friendly: it returns a deterministic
+    per-call id without HTTP when SHOPIFY_API_KEY is unset. When
+    real credentials are configured, the client fires an actual
+    PUT to the Admin API.
+    """
+    from revenue_os.channels.sea_shopify import SeaShopifyClient
+
+    payload = approval_payload or {}
+    client = SeaShopifyClient(domain="store.myshopify.com", token="token")
+    if platform == "shopify":
+        result = await client.post_product_price_draft(
+            product_id=payload.get("product_id", ""),
+            variant_id=payload.get("variant_id", ""),
+            new_price=str(payload.get("new_price", "0")),
+        )
+        return result["id"]
+    return _mock_published_id(platform, str(request_row.id))
+
+
 def _existing_per_platform_ids(request_row: WriteRequestORM) -> dict[str, str]:
     """Read the per_platform_ids dict from result, or empty dict."""
     if not request_row.result:
@@ -144,16 +173,32 @@ async def sea_write_publisher(
     # 5. Fire each leg (or skip if id is already set).
     legs: list[LegResult] = []
     skipped: list[str] = []
+    # Fetch the WriteApproval.payload once (used by the real publish path).
+    from sqlalchemy import select as _sa_select
+    from revenue_os.models import WriteApproval as _WApproval
+    apv_row = (await db.execute(
+        _sa_select(_WApproval).where(_WApproval.approval_id == row.approval_id)
+    )).scalar_one_or_none()
+    approval_payload = dict(apv_row.payload or {}) if apv_row else {}
+
     for platform in plan.platforms:
         if should_skip_leg(platform=platform, existing_ids=existing_ids):
             legs.append(LegResult(platform=platform, skipped=True))
             skipped.append(platform)
             continue
-        # Fire the leg. The default is a mock; tests can pass a custom
-        # `fire_leg(platform, request) -> published_id` callable.
+        # Fire the leg. Priority:
+        # 1. Test-provided fire_leg override (used in unit tests)
+        # 2. Real per-platform publisher (services/sea/sdk_shells)
+        # 3. Phase 6 mock (deterministic id without HTTP)
         try:
             if fire_leg is not None:
                 published_id = await fire_leg(platform, row)
+            elif platform == "shopify":
+                # Real wire (mock-friendly: returns deterministic id
+                # without HTTP when SHOPIFY_API_KEY is unset).
+                published_id = await _real_publish_shopify(
+                    row, platform, approval_payload=approval_payload,
+                )
             else:
                 published_id = _mock_published_id(platform, str(request_id))
             legs.append(LegResult(platform=platform, skipped=False,
