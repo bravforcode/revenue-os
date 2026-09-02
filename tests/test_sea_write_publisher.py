@@ -183,3 +183,35 @@ async def test_fire_leg_override_can_succeed(db_session: AsyncSession):
         db_session, request_id=row.id, fire_leg=good_fire_leg,
     )
     assert out["per_platform_ids"]["shopify"] == "custom_shopify_id"
+
+
+# ── Retry policy unit tests (Celery bind Phase 7+) ────────────────
+
+def test_compute_retry_delay_default_policy():
+    """Retry #0 → 60s, #1 → 180s, #2 → 360s (capped at Celery's task_time_limit)."""
+    from revenue_os.worker.tasks.sea_write_publisher import (
+        RetryPolicy, compute_retry_delay,
+    )
+    policy = RetryPolicy()
+    assert compute_retry_delay(policy, attempt=0) == 60
+    assert compute_retry_delay(policy, attempt=1) == 180
+    # attempt=2 uncapped = 60 * 3^2 = 540, but cap = 360 (HR-04).
+    assert compute_retry_delay(policy, attempt=2) == 360
+
+
+def test_compute_retry_delay_caps_at_360s():
+    """Delay must never exceed Celery's task_time_limit=360s (HR-04)."""
+    from revenue_os.worker.tasks.sea_write_publisher import (
+        RetryPolicy, compute_retry_delay,
+    )
+    policy = RetryPolicy(base_delay_seconds=200, multiplier=5)
+    # 200 * 5^0 = 200, *5^1 = 1000 → cap to 360
+    assert compute_retry_delay(policy, attempt=0) == 200
+    assert compute_retry_delay(policy, attempt=1) == 360  # capped
+    assert compute_retry_delay(policy, attempt=2) == 360  # capped
+
+
+def test_retry_policy_max_retries_default():
+    """max_retries=2 is the HR-04 ceiling."""
+    from revenue_os.worker.tasks.sea_write_publisher import RetryPolicy
+    assert RetryPolicy().max_retries == 2

@@ -68,6 +68,47 @@ except Exception:  # non-pytest execution context
     )
 
 
+from dataclasses import dataclass
+
+
+# Cap is hard-coded to Celery's task_time_limit=360s (worker/celery_app.py:50).
+# HR-04: never queue a retry that would be killed by the time limit.
+_RETRY_DELAY_CAP_SECONDS = 360
+
+
+@dataclass(frozen=True)
+class RetryPolicy:
+    """Retry policy for sea_write_publisher_task.
+
+    HR-04: max_retries=2 keeps total wall time bounded (60s + 180s = 240s
+    of retry delay + ~60s of per-attempt work = ~5 min). After 2 retries
+    the row is marked `failed` and the `write.executed` event is NOT
+    emitted (the row's result.per_platform_ids has the partial receipts
+    so an operator can resume manually).
+    """
+    max_retries: int = 2
+    base_delay_seconds: int = 60
+    multiplier: int = 3
+
+
+def compute_retry_delay(policy: RetryPolicy, attempt: int) -> int:
+    """Exponential backoff: base * multiplier^attempt, capped at 360s.
+
+    Attempt is 0-indexed: attempt=0 is the FIRST retry, attempt=1 is the
+    SECOND retry, attempt=2 is the THIRD retry (which is rejected by
+    Celery's max_retries=2 ceiling but we still expose the formula for
+    unit testing).
+
+    Returns the delay in seconds. The cap matches Celery's task_time_limit
+    (worker/celery_app.py:50) so a retry is never killed by the time
+    limit before it has a chance to run.
+    """
+    if attempt < 0:
+        return 0
+    delay = policy.base_delay_seconds * (policy.multiplier ** attempt)
+    return min(delay, _RETRY_DELAY_CAP_SECONDS)
+
+
 logger = structlog.get_logger()
 
 
