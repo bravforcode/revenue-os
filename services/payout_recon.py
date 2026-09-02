@@ -197,15 +197,25 @@ async def _notify_mismatches(db: AsyncSession, seller_email: str, summary: dict)
 
 
 async def _notify_vat_warning(db: AsyncSession, tenant_id: str, ytd_cents: int, days_left: int):
-    """Phase 5+: notify the tenant owner, not the 'seller_email' (which
-    was a misnomer — see check_vat_threshold docstring). We do not
-    have a real TenantOwner table yet; fall back to a tenant-keyed
-    placeholder so the email_key is at least stable per tenant.
-    Phase 6+ will wire to the real membership table."""
-    # TODO(Phase 6+): look up the tenant owner's email via
-    # services.auth_service.get_tenant_owner_email once the membership
-    # table has a stable schema.
-    owner_email = f"owner@{tenant_id}"
+    """Phase 7+: notify the tenant owner about VAT threshold proximity.
+
+    Resolves the owner email via auth_service.get_tenant_owner_email.
+    On miss (no tenant_owner membership, dev DB, missing seed data),
+    fall back to the placeholder owner@<tenant_id> + emit a structlog
+    warning so the operator can fix the missing membership.
+    """
+    import structlog
+    from services import auth_service
+
+    logger = structlog.get_logger()
+    owner_email = auth_service.get_tenant_owner_email(tenant_id)
+    if owner_email is None:
+        owner_email = f"owner@{tenant_id}"
+        logger.warning(
+            "vat_warning.owner_email_fallback",
+            tenant_id=tenant_id,
+            reason="no tenant_owner membership in auth_service._memberships_db",
+        )
     ytd_thb = ytd_cents / 100
     await EmailService.queue_email(
         db,
