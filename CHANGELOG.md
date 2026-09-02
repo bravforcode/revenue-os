@@ -34,6 +34,14 @@ adapted for a phases-as-features project.
   max-retries-exhausted. Refactored into thin wrapper around
   `_run_publisher_sync` so the retry + mark_failed logic is
   directly testable.
+- **Multi-leg write actions** — `campaign.cross_platform_pilot` fans out
+  to 3 platforms (Shopify + TikTok Shop + Meta Ads) atomically. New
+  SDK shells: `SeaTikTokClient` (env: `TIKTOK_SHOP_ACCESS_TOKEN`),
+  `SeaMetaClient` (env: `META_ADS_ACCESS_TOKEN`), `SeaLazadaClient`
+  (env: `LAZADA_APP_KEY`). All three follow the shopify_sdk.py
+  mock-friendly pattern. Action registry in
+  `services/sea/skip_if_done.py:STAGE_3_PLATFORM_REGISTRY`. Lazada
+  SDK wired but not yet in any action.
 
 ### Changed
 - `models.py:WriteRequest` CheckConstraint now allows 'uploading'.

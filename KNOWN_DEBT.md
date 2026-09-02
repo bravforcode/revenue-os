@@ -259,8 +259,14 @@ Patterns cherry-picked from C:\auto-post\backend (FastAPI + Celery
   - 9 tests (test_sea_write_publisher.py)
 - [ ] Real SeaShopifyClient wiring (Phase 7+) — replace _mock_published_id
   with a call to SeaShopifyClient.{post_product_draft, post_market_config_draft, post_campaign_draft}
-- [ ] Multi-leg actions (Phase 7+) — register per-action platform lists
-  (e.g. shopify.product_price_draft -> [shopify, tiktok] for cross-posting)
+- [x] **Multi-leg write actions** — DONE (commits aafe625 + 6280903 + b2f275a, 2026-09-02).
+  `campaign.cross_platform_pilot` fires 3 legs (shopify + tiktok + meta)
+  atomically via `_real_publish_for_platform` in
+  `worker/tasks/sea_write_publisher.py`. The action registry lives in
+  `services/sea/skip_if_done.py:STAGE_3_PLATFORM_REGISTRY`. Three new
+  SDK shells (TikTok/Meta/Lazada) live in `services/sea/{tiktok,meta,lazada}_sdk.py`
+  and follow the shopify_sdk.py mock-friendly pattern. Lazada is wired
+  but not yet in any action; reserved for Phase 8.
 - [x] **Celery bind with `max_retries=2`** — DONE (commits 5130a63 + 14b9844 +
   8bdcb99 + 93af810 + ef63f82, 2026-09-02).
   `sea_write_publisher` is now wrapped by a Celery-bound task
