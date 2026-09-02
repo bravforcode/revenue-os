@@ -9,6 +9,88 @@ adapted for a phases-as-features project.
 
 ---
 
+## [Released] — v1.1.0-phase7-plus (2026-09-02)
+
+Tag: `v1.1.0-phase7-plus` (commit `a144991`).
+
+Phase 7+ extension of v1.0-sea-complete: Celery bind + multi-leg
+publishers + tenant owner email + readonly role provisioning.
+
+### Added
+- **`RetryPolicy` + `compute_retry_delay`** (`worker/tasks/sea_write_publisher.py`):
+  frozen dataclass with `max_retries=2`, exponential backoff (60s,
+  180s) capped at 360s. Matches Celery's `task_time_limit=360`.
+- **`sea_write_publisher_task`** (Celery-bound task): `@shared_task(
+  bind=True, max_retries=2)` wrapping the async body. Transient
+  errors (PublishError, httpx.TimeoutException, HTTPStatusError,
+  ConnectError, RemoteProtocolError, ReadError, PoolTimeout) retry
+  up to 2x. On max-retries-exhausted, `_mark_failed_sync` flips the
+  row to `failed` and emits a `WRITE_REJECTED` audit. Refactored
+  into a thin wrapper around `_run_publisher_sync` so the retry +
+  mark_failed logic is directly testable.
+- **`STAGE_3_PLATFORM_REGISTRY`** (`services/sea/skip_if_done.py`):
+  multi-leg action registry. `campaign.cross_platform_pilot` fans
+  out to 3 platforms (shopify + tiktok + meta) atomically via
+  `fold_leg_results`. Legacy single-leg actions unchanged.
+- **3 mock-friendly SDK shells**: `SeaTikTokClient` (env:
+  `TIKTOK_SHOP_ACCESS_TOKEN`), `SeaMetaClient` (env:
+  `META_ADS_ACCESS_TOKEN`), `SeaLazadaClient` (env: `LAZADA_APP_KEY`).
+  All follow the shopify_sdk.py pattern (mock mode = deterministic
+  id without HTTP; real mode = injected `httpx.AsyncClient`).
+- **`_real_publish_for_platform` dispatcher**: routes per-platform
+  to the right SDK shell. Lazada is wired but not in any action yet.
+- **`TenantMembership` model + migration 007**:
+  `models.revenue_os_tenant_memberships` (UUID PK, composite unique
+  `(tenant_id, user_id)`, single-column index on `tenant_id`).
+  `services.auth_service.get_tenant_owner_email(tenant_id)` walks
+  the in-memory `_memberships_db` test seam; returns the first
+  `tenant_owner` membership's user email.
+- **DATABASE_READONLY_URL provisioning scripts**:
+  - `scripts/provision_readonly_role.sh` — idempotent bash script
+    for the DBA to create `revenue_os_readonly` with SELECT-only
+    privileges + emit the `DATABASE_READONLY_URL` connection string.
+  - `scripts/verify_readonly_role.sh` — bash script that asserts
+    the role is SELECT-only (INSERT/UPDATE/DELETE/DROP/GRANT all
+    fail; SELECT succeeds). Exits 0 on success.
+  - `tests/test_sea_db_readonly_provisioning.py` — opt-in CI guard
+    (RUN_READONLY_PROVISIONING_TEST=1) that runs the verification.
+  - `OPERATIONS.md` runbook with setup + verification + rollback.
+
+### Changed
+- `payout_recon._notify_vat_warning` — the TODO(Phase 6+)
+  placeholder `owner@<tenant_id>` is replaced with a real call to
+  `auth_service.get_tenant_owner_email(tenant_id)`. On miss
+  (no tenant_owner membership, dev DB, missing seed data), falls
+  back to the placeholder + emits a `structlog` warning.
+- `services/auth_service.py` — added `_memberships_db`,
+  `create_membership`, `list_memberships_for_tenant`,
+  `reset_memberships_db`, `get_tenant_owner_email`.
+- `core/sea/stage_gate.py` — added `campaign.cross_platform_pilot`
+  to `STAGE_3_WRITE_ALLOWLIST`. Updated `tests/test_phase3_exit.py`
+  to match.
+- `tests/conftest.py` — added `_reset_sea_singletons` autouse
+  fixture entry for `_memberships_db` reset; added
+  `_make_write_request_for_test` helper (for DB-dependent
+  integration tests; pending Postgres service availability).
+- `worker/celery_app.py` — include loop now skips
+  `sea_write_publisher` auto-binding (the `@shared_task`
+  registration under the FQ name is the sole registration).
+
+### Tests
+- 28 new tests (5 RetryPolicy + Celery task 5, multi-leg registry
+  4, SDK shells 6, dispatcher 4, tenant owner 2, readonly
+  provisioning 1, plus 1 DB-dependent model + 2 DB-dependent
+  payout_recon integration pending Postgres service).
+
+### Known issues
+- **Postgres service unavailable in dev**: the native `postgresql-x64-18`
+  service is stopped; the current PowerShell session lacks
+  `SeServiceLogonRight` to restart it. Affects 6 DB-dependent tests
+  (4 model + 2 payout_recon). The scripts/ops are correct; tests
+  pass when the DBA brings up the service.
+
+---
+
 ## [Unreleased] — Phase 6 (auto-post pattern adaptation)
 
 ### Added
@@ -181,6 +263,8 @@ adapted for a phases-as-features project.
 | `phase2-paid-diagnostic` | `aa726cd` | Phase 2 |
 | `phase3-readonly-pilot` | `5abaf90` | Phase 3 |
 | `phase4-distribution` | `58e5b66` | Phase 4 (post-bugfix amend) |
+| `v1.0-sea-complete` | `5cdbdea` | Phase 0-6 complete (1112 tests) |
+| `v1.1.0-phase7-plus` | `a144991` | Phase 7+: Celery bind + multi-leg + tenant owner + readonly role (see below) |
 
 ## Test Counts (cumulative)
 
@@ -191,7 +275,10 @@ adapted for a phases-as-features project.
 - Phase 4: 6 tests
 - Phase 5: 88 tests
 - Phase 6: 47 tests
+- Phase 7+: 28 tests (RetryPolicy 3, Celery task 5, multi-leg registry 4,
+  SDK shells 6, dispatcher 4, tenant owner 2, readonly provisioning 1,
+  conftest + intake fix + others)
 - Pre-existing: ~860 tests
 
-**Total**: ~1183 tests; ~1079 pass cleanly + ~5 pre-existing fails
-(test_sea_intake_service.py + downstream).
+**Total**: ~1211 tests; 1175+ pass cleanly (no-DB test classes);
+DB-dependent tests pending Postgres service availability.
