@@ -315,6 +315,65 @@ re-submit. To extend, change `STAGE_3_WRITE_APPROVAL_EXPIRY` in
 
 ---
 
+## DATABASE_READONLY_URL provisioning (Layer 3 of the 3-layer defense)
+
+**Purpose:** the SEA diagnostic API at `api/sea/diagnostics.py` connects
+as a Postgres role with SELECT-only privileges. This is Layer 3 of the
+3-layer defense (spec L266-269): even if Layers 1 (API guard) and 2
+(service check) are bypassed, the DB role rejects write attempts.
+
+**One-time setup (DBA, prod only):**
+
+```bash
+# 1. Set the migration role env (used to bootstrap the readonly role).
+export PGHOST=db.prod.example.com
+export PGPORT=5432
+export PGUSER=migration_role       # the role that runs alembic upgrade head
+export PGPASSWORD='<from vault>'
+export PGDATABASE=revenue_os_prod
+export READONLY_ROLE_PASSWORD='<strong, generated>'
+
+# 2. Run the provisioning script.
+./scripts/provision_readonly_role.sh
+```
+
+**Output:** the script prints a `DATABASE_READONLY_URL` connection string
+on stdout. Copy it to the prod env (Kubernetes secret / SSM parameter /
+etc).
+
+**Verification (CI, before deploy):**
+
+```bash
+# CI deploy job runs:
+export RUN_READONLY_PROVISIONING_TEST=1
+export PGHOST=db.prod.example.com
+export PGPORT=5432
+export READONLY_ROLE_NAME=revenue_os_readonly
+export READONLY_ROLE_PASSWORD='<from secret>'
+export PGMIGRATION_PASSWORD='<from secret>'  # to bootstrap test table
+uv run pytest tests/test_sea_db_readonly_provisioning.py -v
+```
+
+The test invokes `scripts/verify_readonly_role.sh` which asserts the
+role cannot INSERT/UPDATE/DELETE/DROP/GRANT. If any succeeds, the test
+fails and the deploy is blocked.
+
+**Rollback:**
+
+```sql
+-- Connect as the migration role and:
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM revenue_os_readonly;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM revenue_os_readonly;
+DROP ROLE IF EXISTS revenue_os_readonly;
+```
+
+Then unset `DATABASE_READONLY_URL` from the prod env. The SEA
+diagnostic API will fall back to the migration role (full privileges)
+and `has_readonly_role_configured()` returns `False` so the API
+emits a structured warning on every request.
+
+---
+
 ## Audit chain verification
 
 The audit chain is a SHA-256 hash chain (prev_hash + event_hash per row,

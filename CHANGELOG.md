@@ -48,6 +48,12 @@ adapted for a phases-as-features project.
   the first `tenant_owner` membership's user email. Used by
   `payout_recon._notify_vat_warning` to send VAT warnings to the
   real owner (was the placeholder `owner@<tenant_id>`).
+- **DATABASE_READONLY_URL provisioning scripts + runbook** —
+  `scripts/provision_readonly_role.sh` creates the `revenue_os_readonly`
+  Postgres role with SELECT-only privileges. `scripts/verify_readonly_role.sh`
+  asserts the role is actually SELECT-only (CI guard before deploy).
+  `tests/test_sea_db_readonly_provisioning.py` runs the verification
+  in CI. `OPERATIONS.md` has the full runbook.
 
 ### Changed
 - `models.py:WriteRequest` CheckConstraint now allows 'uploading'.

@@ -259,6 +259,20 @@ Patterns cherry-picked from C:\auto-post\backend (FastAPI + Celery
   - 9 tests (test_sea_write_publisher.py)
 - [ ] Real SeaShopifyClient wiring (Phase 7+) — replace _mock_published_id
   with a call to SeaShopifyClient.{post_product_draft, post_market_config_draft, post_campaign_draft}
+- [x] **DATABASE_READONLY_URL prod provision (runbook + script)** — DONE (commit 61b74ed, 2026-09-02).
+  Plumbing was already in `db.py:has_readonly_role_configured()`. This
+  plan adds:
+    - `scripts/provision_readonly_role.sh` — idempotent bash script
+      for the DBA to create `revenue_os_readonly` with SELECT-only
+      privileges and emit the `DATABASE_READONLY_URL` connection string.
+    - `scripts/verify_readonly_role.sh` — bash script that asserts the
+      role is SELECT-only (INSERT/UPDATE/DELETE/DROP/GRANT all fail).
+    - `tests/test_sea_db_readonly_provisioning.py` — opt-in CI guard
+      that runs the verification script before deploy.
+    - `OPERATIONS.md` runbook with the setup + verification + rollback
+      steps.
+  The actual role creation in prod is still a 5-min DBA task; the
+  scripts are idempotent and safe to re-run.
 - [x] **Real auth wire for tenant owner email** — DONE (commits cc72f4b + 1a7158f, 2026-09-02).
   `payout_recon._notify_vat_warning` now calls
   `auth_service.get_tenant_owner_email(tenant_id)` which walks the
