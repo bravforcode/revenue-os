@@ -30,6 +30,7 @@ call (or whichever adapter the action maps to).
 from __future__ import annotations
 
 import secrets
+from dataclasses import dataclass
 from uuid import UUID
 
 import structlog
@@ -66,9 +67,6 @@ except Exception:  # non-pytest execution context
         mark_leg_executed,
         mark_uploading,
     )
-
-
-from dataclasses import dataclass
 
 
 # Cap is hard-coded to Celery's task_time_limit=360s (worker/celery_app.py:50).

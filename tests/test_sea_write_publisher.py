@@ -28,7 +28,9 @@ from revenue_os.services.sea.skip_if_done import (
 )
 from revenue_os.worker.tasks.sea_write_publisher import (
     PublishError,
+    RetryPolicy,
     _mock_published_id,
+    compute_retry_delay,
     sea_write_publisher,
 )
 
@@ -189,9 +191,6 @@ async def test_fire_leg_override_can_succeed(db_session: AsyncSession):
 
 def test_compute_retry_delay_default_policy():
     """Retry #0 → 60s, #1 → 180s, #2 → 360s (capped at Celery's task_time_limit)."""
-    from revenue_os.worker.tasks.sea_write_publisher import (
-        RetryPolicy, compute_retry_delay,
-    )
     policy = RetryPolicy()
     assert compute_retry_delay(policy, attempt=0) == 60
     assert compute_retry_delay(policy, attempt=1) == 180
@@ -201,9 +200,6 @@ def test_compute_retry_delay_default_policy():
 
 def test_compute_retry_delay_caps_at_360s():
     """Delay must never exceed Celery's task_time_limit=360s (HR-04)."""
-    from revenue_os.worker.tasks.sea_write_publisher import (
-        RetryPolicy, compute_retry_delay,
-    )
     policy = RetryPolicy(base_delay_seconds=200, multiplier=5)
     # 200 * 5^0 = 200, *5^1 = 1000 → cap to 360
     assert compute_retry_delay(policy, attempt=0) == 200
@@ -213,5 +209,4 @@ def test_compute_retry_delay_caps_at_360s():
 
 def test_retry_policy_max_retries_default():
     """max_retries=2 is the HR-04 ceiling."""
-    from revenue_os.worker.tasks.sea_write_publisher import RetryPolicy
     assert RetryPolicy().max_retries == 2
