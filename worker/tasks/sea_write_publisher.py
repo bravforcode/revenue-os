@@ -284,30 +284,27 @@ __all__ = [
 ]
 
 
-# ── Celery-bound task (Phase 7+) ───────────────────────────────────
+# ── Celery binding (Phase 7) ──────────────────────────────────────
 # Pattern: a thin Celery wrapper around the async body above. The async
 # body remains the test seam (Task 3+ asserts on it). The bound task is
-# what production workers execute via .delay(request_id).
+# what production workers execute via .delay(request_id). Uses
+# @shared_task to avoid the chicken-and-egg import (worker.celery_app
+# imports worker.tasks, so the task module can't easily import the
+# production Celery app). celery_app.py's include loop skips
+# auto-binding for this module so the @shared_task registration
+# under the FQ name is the sole registration.
 import httpx as _httpx
+from celery import shared_task
 
 
 _DEFAULT_RETRY_POLICY = RetryPolicy()
 
 
-# Use @shared_task so the task is bound at module import time WITHOUT
-# requiring a pre-existing Celery app. worker/celery_app.py then
-# discovers the registered task via app.autodiscover_tasks or via
-# the include list, and the task name matches the fully-qualified
-# module path so the existing celery_app.py include loop picks it up.
-from celery import shared_task as _shared_task_decorator
-
-
-@_shared_task_decorator(
+@shared_task(
     bind=True,
     name="revenue_os.worker.tasks.sea_write_publisher.sea_write_publisher_task",
     max_retries=_DEFAULT_RETRY_POLICY.max_retries,
     default_retry_delay=_DEFAULT_RETRY_POLICY.base_delay_seconds,
-    autoretry_for=(),
 )
 def sea_write_publisher_task(self, request_id: str) -> dict:
     """Celery-bound task that fires the per-leg publisher.
@@ -315,7 +312,8 @@ def sea_write_publisher_task(self, request_id: str) -> dict:
     Retry policy: on PublishError or transient HTTP error, retry up to
     2 times with exponential backoff (60s, 180s). The async body
     `sea_write_publisher` is the test seam; this function is the
-    production entry point.
+    production entry point. Total invocations: 1 initial + 2 retries
+    = 3, capped by Celery's max_retries=2 ceiling.
     """
     import asyncio
     from revenue_os.db import get_db_session
@@ -331,7 +329,14 @@ def sea_write_publisher_task(self, request_id: str) -> dict:
             raise
         delay = compute_retry_delay(_DEFAULT_RETRY_POLICY, attempt)
         raise self.retry(exc=exc, countdown=delay)
-    except (_httpx.TimeoutException, _httpx.HTTPStatusError) as exc:
+    except (
+        _httpx.TimeoutException,
+        _httpx.HTTPStatusError,
+        _httpx.ConnectError,
+        _httpx.RemoteProtocolError,
+        _httpx.ReadError,
+        _httpx.PoolTimeout,
+    ) as exc:
         attempt = self.request.retries
         if attempt >= _DEFAULT_RETRY_POLICY.max_retries:
             _mark_failed_sync(request_id, reason=f"http_transient: {exc}")
@@ -345,10 +350,9 @@ def _mark_failed_sync(request_id: str, *, reason: str) -> None:
 
     Spawns a one-shot asyncio loop because mark_failed is async. This
     is a best-effort path: if the DB is unreachable, the audit log
-    entry is the only persistent record.
+    entry is the only persistent record (HR-04).
     """
     import asyncio
-    import sys
     from sqlalchemy import select
     from revenue_os.db import get_db_session
     from revenue_os.core.sea.audit_chain import WRITE_REJECTED
@@ -385,7 +389,13 @@ def _mark_failed_sync(request_id: str, *, reason: str) -> None:
     try:
         asyncio.run(_do())
     except Exception as exc:
-        print(
-            f"[sea_write_publisher_task] mark_failed failed for {request_id}: {reason} ({exc})",
-            file=sys.stderr,
+        # Audit-only fallback: log via structlog (NOT print — Celery
+        # worker log aggregators won't see print). The WriteRequest
+        # row stays in 'uploading' state; the next run will re-discover
+        # and re-fail it.
+        logger.exception(
+            "sea_write_publisher_task.mark_failed_failed",
+            request_id=request_id,
+            reason=reason,
+            error=str(exc),
         )
