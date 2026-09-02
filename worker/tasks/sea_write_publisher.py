@@ -157,6 +157,43 @@ async def _real_publish_shopify(
     return _mock_published_id(platform, str(request_row.id))
 
 
+async def _real_publish_for_platform(
+    platform: str,
+    request_row: WriteRequestORM,
+    approval_payload: dict | None = None,
+) -> str:
+    """Phase 7+ dispatcher: route to the right SDK shell per platform.
+
+    Each SDK returns a published id (mock or real). On exception, the
+    caller (sea_write_publisher) catches and folds it into the
+    LegResult.error for atomicity (HR-04).
+    """
+    payload = approval_payload or {}
+    if platform == "shopify":
+        return await _real_publish_shopify(
+            request_row, platform, approval_payload=payload,
+        )
+    if platform == "tiktok":
+        from revenue_os.services.sea.tiktok_sdk import SeaTikTokClient
+        client = SeaTikTokClient(shop_id="shop-1", access_token="ignored")
+        result = await client.publish(action=request_row.action, payload=payload)
+        return result["id"]
+    if platform == "meta":
+        from revenue_os.services.sea.meta_sdk import SeaMetaClient
+        client = SeaMetaClient(ad_account_id="act_1", access_token="ignored")
+        result = await client.publish(action=request_row.action, payload=payload)
+        return result["id"]
+    if platform == "lazada":
+        from revenue_os.services.sea.lazada_sdk import SeaLazadaClient
+        client = SeaLazadaClient(
+            app_key="ignored", app_secret="ignored", region="TH",
+        )
+        result = await client.publish(action=request_row.action, payload=payload)
+        return result["id"]
+    # Fallback to mock for unknown platforms.
+    return _mock_published_id(platform, str(request_row.id))
+
+
 def _existing_per_platform_ids(request_row: WriteRequestORM) -> dict[str, str]:
     """Read the per_platform_ids dict from result, or empty dict."""
     if not request_row.result:
@@ -227,19 +264,16 @@ async def sea_write_publisher(
             continue
         # Fire the leg. Priority:
         # 1. Test-provided fire_leg override (used in unit tests)
-        # 2. Real per-platform publisher (services/sea/sdk_shells)
-        # 3. Phase 6 mock (deterministic id without HTTP)
+        # 2. Per-platform dispatcher (services/sea/{tiktok,meta,lazada}_sdk
+        #    + channels/sea_shopify.py). All 4 SDKs are mock-friendly:
+        #    return a deterministic id when their env-var is unset.
         try:
             if fire_leg is not None:
                 published_id = await fire_leg(platform, row)
-            elif platform == "shopify":
-                # Real wire (mock-friendly: returns deterministic id
-                # without HTTP when SHOPIFY_API_KEY is unset).
-                published_id = await _real_publish_shopify(
-                    row, platform, approval_payload=approval_payload,
-                )
             else:
-                published_id = _mock_published_id(platform, str(request_id))
+                published_id = await _real_publish_for_platform(
+                    platform, row, approval_payload=approval_payload,
+                )
             legs.append(LegResult(platform=platform, skipped=False,
                                   published_id=published_id))
         except Exception as exc:
@@ -281,6 +315,8 @@ __all__ = [
     "RetryPolicy",
     "compute_retry_delay",
     "_mock_published_id",
+    "_real_publish_for_platform",
+    "_run_publisher_sync",
 ]
 
 

@@ -367,3 +367,99 @@ def test_sea_write_publisher_task_retries_on_httpx_timeout(monkeypatch):
     assert len(retry_calls) == 1
     assert isinstance(retry_calls[0]["exc"], httpx.TimeoutException)
     assert retry_calls[0]["countdown"] == 60
+
+
+# ── Per-platform dispatcher tests (Phase 7+) ──────────────────────
+# These tests exercise _real_publish_for_platform directly with a
+# stub request_row. No DB needed.
+
+class _StubRequestRow:
+    """Minimal stand-in for WriteRequestORM — just enough attributes
+    for the dispatcher to read `action` and `id`."""
+    def __init__(self, action: str, request_id: str = "stub-1"):
+        self.action = action
+        self.id = request_id
+
+
+def test_dispatcher_routes_shopify_to_shopify_publisher(monkeypatch):
+    """platform='shopify' → _real_publish_shopify called."""
+    from revenue_os.worker.tasks.sea_write_publisher import _real_publish_for_platform
+
+    called_with: list = []
+
+    async def _fake_shopify(row, platform, approval_payload=None):
+        called_with.append((row, platform, approval_payload))
+        return "gid://shopify/Product/abc"
+
+    monkeypatch.setattr(
+        "revenue_os.worker.tasks.sea_write_publisher._real_publish_shopify",
+        _fake_shopify,
+    )
+
+    row = _StubRequestRow(action="shopify.product_price_draft")
+    import asyncio
+    published_id = asyncio.get_event_loop().run_until_complete(
+        _real_publish_for_platform("shopify", row, approval_payload={"a": 1})
+    )
+    assert published_id == "gid://shopify/Product/abc"
+    assert called_with[0][0] is row
+    assert called_with[0][1] == "shopify"
+    assert called_with[0][2] == {"a": 1}
+
+
+def test_dispatcher_routes_tiktok_to_sea_tiktok_client(monkeypatch):
+    """platform='tiktok' → SeaTikTokClient.publish called, returns id."""
+    from revenue_os.worker.tasks.sea_write_publisher import _real_publish_for_platform
+    from revenue_os.services.sea import tiktok_sdk
+
+    published_args: list = []
+
+    class _FakeClient:
+        async def publish(self, *, action, payload):
+            published_args.append((action, payload))
+            return {"id": "tt_stub_123", "mock": True}
+
+    monkeypatch.setattr(tiktok_sdk, "SeaTikTokClient", lambda **kw: _FakeClient())
+
+    row = _StubRequestRow(action="campaign.cross_platform_pilot")
+    import asyncio
+    published_id = asyncio.get_event_loop().run_until_complete(
+        _real_publish_for_platform("tiktok", row, approval_payload={"x": 2})
+    )
+    assert published_id == "tt_stub_123"
+    assert published_args == [("campaign.cross_platform_pilot", {"x": 2})]
+
+
+def test_dispatcher_routes_meta_to_sea_meta_client(monkeypatch):
+    """platform='meta' → SeaMetaClient.publish called, returns id."""
+    from revenue_os.worker.tasks.sea_write_publisher import _real_publish_for_platform
+    from revenue_os.services.sea import meta_sdk
+
+    published_args: list = []
+
+    class _FakeClient:
+        async def publish(self, *, action, payload):
+            published_args.append((action, payload))
+            return {"id": "meta_stub_456", "mock": True}
+
+    monkeypatch.setattr(meta_sdk, "SeaMetaClient", lambda **kw: _FakeClient())
+
+    row = _StubRequestRow(action="campaign.cross_platform_pilot")
+    import asyncio
+    published_id = asyncio.get_event_loop().run_until_complete(
+        _real_publish_for_platform("meta", row, approval_payload={"y": 3})
+    )
+    assert published_id == "meta_stub_456"
+    assert published_args == [("campaign.cross_platform_pilot", {"y": 3})]
+
+
+def test_dispatcher_unknown_platform_falls_back_to_mock(monkeypatch):
+    """Unknown platform → _mock_published_id returns deterministic id."""
+    from revenue_os.worker.tasks.sea_write_publisher import _real_publish_for_platform
+
+    row = _StubRequestRow(action="unknown.action", request_id="row-xyz")
+    import asyncio
+    published_id = asyncio.get_event_loop().run_until_complete(
+        _real_publish_for_platform("unknown_platform", row)
+    )
+    assert published_id.startswith("unknown_platform_")
