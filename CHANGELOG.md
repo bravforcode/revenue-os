@@ -24,6 +24,16 @@ adapted for a phases-as-features project.
   fold_leg_results semantics; mock-friendly fire_leg override).
 - alembic migration 006_sea_phase6_leg_state — extends
   ck_write_request_status to include 'uploading' (5-state machine).
+- `worker/tasks/sea_write_publisher.py:sea_write_publisher_task` —
+  Celery-bound task via `@shared_task(bind=True, max_retries=2,
+  default_retry_delay=60)`. Retry policy: exponential backoff
+  (60s, 180s) capped at 360s. Transient errors (PublishError,
+  httpx.TimeoutException, HTTPStatusError, ConnectError,
+  RemoteProtocolError, ReadError, PoolTimeout) retry up to 2x; the
+  row is marked `failed` via `_mark_failed_sync` on
+  max-retries-exhausted. Refactored into thin wrapper around
+  `_run_publisher_sync` so the retry + mark_failed logic is
+  directly testable.
 
 ### Changed
 - `models.py:WriteRequest` CheckConstraint now allows 'uploading'.

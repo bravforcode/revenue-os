@@ -261,5 +261,17 @@ Patterns cherry-picked from C:\auto-post\backend (FastAPI + Celery
   with a call to SeaShopifyClient.{post_product_draft, post_market_config_draft, post_campaign_draft}
 - [ ] Multi-leg actions (Phase 7+) — register per-action platform lists
   (e.g. shopify.product_price_draft -> [shopify, tiktok] for cross-posting)
-- [ ] Celery retry-with-backoff wiring (Phase 7+) — bind sea_write_publisher
-  as a Celery task with max_retries=2 + default_retry_delay=60 + raise self.retry
+- [x] **Celery bind with `max_retries=2`** — DONE (commits 5130a63 + 14b9844 +
+  8bdcb99 + 93af810 + ef63f82, 2026-09-02).
+  `sea_write_publisher` is now wrapped by a Celery-bound task
+  `sea_write_publisher_task` registered via `@shared_task(bind=True,
+  max_retries=2, default_retry_delay=60)`. Retry policy: exponential
+  backoff via `compute_retry_delay(_DEFAULT_RETRY_POLICY, attempt)` —
+  60s on first retry, 180s on second, capped at 360s
+  (matches `worker/celery_app.py:task_time_limit=360`). Transient
+  errors (PublishError, httpx.TimeoutException, HTTPStatusError,
+  ConnectError, RemoteProtocolError, ReadError, PoolTimeout) retry
+  up to 2x; the row is marked `failed` via `_mark_failed_sync` on
+  max-retries-exhausted (uses structlog `logger.exception` for
+  observability, not `print`). The async body `sea_write_publisher`
+  remains the test seam.
