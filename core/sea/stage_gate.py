@@ -16,6 +16,9 @@ STAGE_3_WRITE_ALLOWLIST: frozenset[str] = frozenset({
     "shopify.product_price_draft",
     "shopify.market_config_draft",
     "shopify.campaign_draft",
+    # Phase 7+: multi-leg action — fans out to shopify + tiktok + meta.
+    # See services/sea/skip_if_done.py:STAGE_3_PLATFORM_REGISTRY.
+    "campaign.cross_platform_pilot",
 })
 
 

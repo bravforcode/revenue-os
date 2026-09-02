@@ -232,3 +232,32 @@ def test_status_choices_constant_matches_known_values():
     })
     assert STATUS_UPLOADING in STATUS_CHOICES
     assert STATUS_EXECUTED in STATUS_CHOICES
+
+
+# ── Multi-leg registry tests (Phase 7+) ───────────────────────────
+
+
+def test_platform_registry_contains_cross_platform_pilot():
+    from revenue_os.services.sea.skip_if_done import STAGE_3_PLATFORM_REGISTRY
+    assert "campaign.cross_platform_pilot" in STAGE_3_PLATFORM_REGISTRY
+    assert STAGE_3_PLATFORM_REGISTRY["campaign.cross_platform_pilot"] == ("shopify", "tiktok", "meta")
+
+
+def test_plan_for_action_multi_leg_returns_three_platforms():
+    from revenue_os.services.sea.skip_if_done import plan_for_action
+    plan = plan_for_action("campaign.cross_platform_pilot")
+    assert plan.action == "campaign.cross_platform_pilot"
+    assert plan.platforms == ("shopify", "tiktok", "meta")
+
+
+def test_plan_for_action_single_leg_still_works():
+    """Legacy single-leg actions keep their hardcoded single-leg fallback."""
+    from revenue_os.services.sea.skip_if_done import plan_for_action
+    plan = plan_for_action("shopify.product_price_draft")
+    assert plan.platforms == ("shopify",)
+
+
+def test_plan_for_action_unknown_action_raises():
+    from revenue_os.services.sea.skip_if_done import plan_for_action
+    with pytest.raises(ValueError, match="not in STAGE_3_WRITE_ALLOWLIST"):
+        plan_for_action("nonexistent.action")

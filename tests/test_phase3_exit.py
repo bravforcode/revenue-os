@@ -93,12 +93,14 @@ def test_phase3_spec_l272_273_4_read_scopes():
 
 
 def test_phase3_spec_l275_278_stage3_allowlist():
-    """Spec L275-278: Stage 3 write allowlist = 3 draft actions."""
+    """Spec L275-278: Stage 3 write allowlist (extended in Phase 7+ with
+    the multi-leg 'campaign.cross_platform_pilot' action)."""
     from revenue_os.core.sea.stage_gate import STAGE_3_WRITE_ALLOWLIST
     assert STAGE_3_WRITE_ALLOWLIST == frozenset({
         "shopify.product_price_draft",
         "shopify.market_config_draft",
         "shopify.campaign_draft",
+        "campaign.cross_platform_pilot",
     })
 
 

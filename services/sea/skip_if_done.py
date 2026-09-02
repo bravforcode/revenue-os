@@ -99,8 +99,28 @@ _PLATFORMS_PER_ACTION: dict[str, tuple[str, ...]] = {
 }
 
 
+# Phase 7+: actions that fan out to multiple platforms. Each value is
+# a tuple of platform names; the body in worker/tasks/sea_write_publisher.py
+# dispatches per-platform via _real_publish_for_platform().
+#
+# The 3 legacy single-leg actions in _PLATFORMS_PER_ACTION stay there
+# so existing tests + Phase 6 paths are not affected.
+STAGE_3_PLATFORM_REGISTRY: dict[str, tuple[str, ...]] = {
+    # Cross-platform campaign pilot: same campaign_id created on
+    # Shopify (draft), TikTok Shop (draft product listing), and
+    # Meta Ads (draft campaign). 2-person approval required; all 3
+    # legs must succeed atomically (HR-04) or the row is marked
+    # `failed` and no partial state is committed.
+    "campaign.cross_platform_pilot": ("shopify", "tiktok", "meta"),
+}
+
+
 def plan_for_action(action: str) -> WriteLegPlan:
     """Resolve an action to the set of platforms to fire.
+
+    Lookup order:
+      1. STAGE_3_PLATFORM_REGISTRY (multi-leg actions, Phase 7+)
+      2. _PLATFORMS_PER_ACTION (legacy single-leg, Phase 5/6)
 
     Raises ValueError if the action is not in STAGE_3_WRITE_ALLOWLIST.
     """
@@ -109,6 +129,11 @@ def plan_for_action(action: str) -> WriteLegPlan:
             f"action {action!r} is not in STAGE_3_WRITE_ALLOWLIST "
             f"{sorted(STAGE_3_WRITE_ALLOWLIST)}"
         )
+    # Multi-leg registry takes precedence.
+    if action in STAGE_3_PLATFORM_REGISTRY:
+        platforms = STAGE_3_PLATFORM_REGISTRY[action]
+        return WriteLegPlan(action=action, platforms=platforms)
+    # Legacy single-leg fallback.
     platforms = _PLATFORMS_PER_ACTION.get(action, ())
     return WriteLegPlan(action=action, platforms=platforms)
 
@@ -209,4 +234,5 @@ __all__ = [
     "fold_leg_results",
     "assert_status_valid",
     "SkipIfDoneError",
+    "STAGE_3_PLATFORM_REGISTRY",
 ]
