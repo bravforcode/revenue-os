@@ -214,16 +214,6 @@ def test_retry_policy_max_retries_default():
 
 # ── Celery-bound task tests ───────────────────────────────────────
 
-def _make_settings():
-    """Minimal settings object for create_revenue_os_celery_app."""
-    from types import SimpleNamespace
-    return SimpleNamespace(
-        CELERY_BROKER_URL="memory://",
-        CELERY_RESULT_BACKEND="cache+memory://",
-        APP_ENV="test",
-    )
-
-
 def test_sea_write_publisher_task_is_registered():
     """The task MUST be registered under its fully-qualified name so the
     Celery app registry can find it. @shared_task registers the task
