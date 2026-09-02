@@ -210,3 +210,34 @@ def test_compute_retry_delay_caps_at_360s():
 def test_retry_policy_max_retries_default():
     """max_retries=2 is the HR-04 ceiling."""
     assert RetryPolicy().max_retries == 2
+
+
+# ── Celery-bound task tests ───────────────────────────────────────
+
+def _make_settings():
+    """Minimal settings object for create_revenue_os_celery_app."""
+    from types import SimpleNamespace
+    return SimpleNamespace(
+        CELERY_BROKER_URL="memory://",
+        CELERY_RESULT_BACKEND="cache+memory://",
+        APP_ENV="test",
+    )
+
+
+def test_sea_write_publisher_task_is_registered():
+    """The task MUST be registered under its fully-qualified name so the
+    Celery app registry can find it. @shared_task registers the task
+    on the Celery app via celery._state (the current/default app)."""
+    from celery import current_app
+    target_name = "revenue_os.worker.tasks.sea_write_publisher.sea_write_publisher_task"
+    assert target_name in current_app.tasks, (
+        f"task {target_name!r} not registered; "
+        f"current app tasks (first 5): {list(current_app.tasks.keys())[:5]}"
+    )
+
+
+def test_sea_write_publisher_task_max_retries_is_2():
+    """HR-04: max_retries=2 ceiling."""
+    from revenue_os.worker.tasks.sea_write_publisher import sea_write_publisher_task
+    # @shared_task returns a Task instance with .max_retries attribute.
+    assert sea_write_publisher_task.max_retries == 2

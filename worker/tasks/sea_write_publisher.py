@@ -274,4 +274,118 @@ async def sea_write_publisher(
     }
 
 
-__all__ = ["sea_write_publisher", "PublishError", "_mock_published_id"]
+__all__ = [
+    "sea_write_publisher",
+    "sea_write_publisher_task",
+    "PublishError",
+    "RetryPolicy",
+    "compute_retry_delay",
+    "_mock_published_id",
+]
+
+
+# ── Celery-bound task (Phase 7+) ───────────────────────────────────
+# Pattern: a thin Celery wrapper around the async body above. The async
+# body remains the test seam (Task 3+ asserts on it). The bound task is
+# what production workers execute via .delay(request_id).
+import httpx as _httpx
+
+
+_DEFAULT_RETRY_POLICY = RetryPolicy()
+
+
+# Use @shared_task so the task is bound at module import time WITHOUT
+# requiring a pre-existing Celery app. worker/celery_app.py then
+# discovers the registered task via app.autodiscover_tasks or via
+# the include list, and the task name matches the fully-qualified
+# module path so the existing celery_app.py include loop picks it up.
+from celery import shared_task as _shared_task_decorator
+
+
+@_shared_task_decorator(
+    bind=True,
+    name="revenue_os.worker.tasks.sea_write_publisher.sea_write_publisher_task",
+    max_retries=_DEFAULT_RETRY_POLICY.max_retries,
+    default_retry_delay=_DEFAULT_RETRY_POLICY.base_delay_seconds,
+    autoretry_for=(),
+)
+def sea_write_publisher_task(self, request_id: str) -> dict:
+    """Celery-bound task that fires the per-leg publisher.
+
+    Retry policy: on PublishError or transient HTTP error, retry up to
+    2 times with exponential backoff (60s, 180s). The async body
+    `sea_write_publisher` is the test seam; this function is the
+    production entry point.
+    """
+    import asyncio
+    from revenue_os.db import get_db_session
+    try:
+        async def _run():
+            async with get_db_session() as db:
+                return await sea_write_publisher(db, request_id=str(request_id))
+        return asyncio.run(_run())
+    except PublishError as exc:
+        attempt = self.request.retries
+        if attempt >= _DEFAULT_RETRY_POLICY.max_retries:
+            _mark_failed_sync(request_id, reason=str(exc))
+            raise
+        delay = compute_retry_delay(_DEFAULT_RETRY_POLICY, attempt)
+        raise self.retry(exc=exc, countdown=delay)
+    except (_httpx.TimeoutException, _httpx.HTTPStatusError) as exc:
+        attempt = self.request.retries
+        if attempt >= _DEFAULT_RETRY_POLICY.max_retries:
+            _mark_failed_sync(request_id, reason=f"http_transient: {exc}")
+            raise
+        delay = compute_retry_delay(_DEFAULT_RETRY_POLICY, attempt)
+        raise self.retry(exc=exc, countdown=delay)
+
+
+def _mark_failed_sync(request_id: str, *, reason: str) -> None:
+    """Mark a WriteRequest as failed from the sync Celery task context.
+
+    Spawns a one-shot asyncio loop because mark_failed is async. This
+    is a best-effort path: if the DB is unreachable, the audit log
+    entry is the only persistent record.
+    """
+    import asyncio
+    import sys
+    from sqlalchemy import select
+    from revenue_os.db import get_db_session
+    from revenue_os.core.sea.audit_chain import WRITE_REJECTED
+    from revenue_os.models import WriteRequest as WriteRequestORM
+    from revenue_os.services.audit_helpers import record_audit
+    from revenue_os.services.sea.write_approvals import mark_failed
+    from uuid import UUID
+
+    async def _do():
+        async with get_db_session() as db:
+            try:
+                rid = UUID(request_id)
+            except ValueError:
+                await record_audit(
+                    db,
+                    event_type=WRITE_REJECTED,
+                    message=f"write.failed: invalid request_id {request_id!r}",
+                    metadata={"request_id": request_id, "reason": reason},
+                )
+                return
+            row = (await db.execute(
+                select(WriteRequestORM).where(WriteRequestORM.id == rid)
+            )).scalar_one_or_none()
+            if row is None:
+                await record_audit(
+                    db,
+                    event_type=WRITE_REJECTED,
+                    message=f"write.failed: request_id {request_id} not found",
+                    metadata={"request_id": request_id, "reason": reason},
+                )
+                return
+            await mark_failed(db, row, reason=reason)
+
+    try:
+        asyncio.run(_do())
+    except Exception as exc:
+        print(
+            f"[sea_write_publisher_task] mark_failed failed for {request_id}: {reason} ({exc})",
+            file=sys.stderr,
+        )

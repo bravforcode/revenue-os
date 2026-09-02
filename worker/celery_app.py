@@ -297,6 +297,13 @@ def create_revenue_os_celery_app(settings) -> Celery:
     # `self: Task` are registered bound; the rest unbound.
     for _mod_name in list(app.conf.include or []):
         _stem = _mod_name.rsplit(".", 1)[-1]
+        # Skip sea_write_publisher: it now exposes TWO callables; the
+        # @app.task decorator on sea_write_publisher_task already
+        # registers under its fully-qualified name, so we just import
+        # the module to trigger that side effect.
+        if _stem == "sea_write_publisher":
+            importlib.import_module(_mod_name)
+            continue
         _fn = getattr(importlib.import_module(_mod_name), _stem)
         _bind = "self" == next(iter(inspect.signature(_fn).parameters), None)
         app.task(name=_mod_name, bind=_bind)(_fn)
