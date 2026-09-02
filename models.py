@@ -1594,3 +1594,43 @@ class WriteRequest(Base):
         Index("ix_write_request_tenant", "tenant_id"),
         Index("ix_write_request_status", "status"),
     )
+
+
+class TenantMembership(Base):
+    """Phase 7+: tenant ownership lookup table.
+
+    The spec (L237-239) requires that tenant ownership be resolved
+    server-side from a membership table, NOT from a JWT claim or a
+    client header. This table is the source of truth: a row with
+    role='tenant_owner' identifies the user that owns the tenant.
+
+    The auth_service.get_tenant_owner_email(tenant_id) function
+    queries this table and returns the owner's email. If no
+    tenant_owner membership exists, the function returns None and
+    the caller (e.g. payout_recon._notify_vat_warning) falls back
+    to a placeholder email.
+
+    HR-04 (ledger append-only): the membership table is mutable
+    (it's a CRUD table, not a ledger). Every create/update/delete
+    MUST emit an audit log entry via services.audit_helpers.
+    """
+    __tablename__ = "revenue_os_tenant_memberships"
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    tenant_id: Mapped[str] = mapped_column(String, nullable=False)
+    user_id: Mapped[str] = mapped_column(String, nullable=False)
+    role: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=datetime.utcnow,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=datetime.utcnow,
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "user_id",
+            name="uq_revenue_os_tenant_memberships_tenant_user",
+        ),
+        Index("ix_revenue_os_tenant_memberships_tenant_id", "tenant_id"),
+    )

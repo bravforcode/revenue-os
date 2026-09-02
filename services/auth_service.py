@@ -306,6 +306,74 @@ def has_role(user_role: str, required_role: str) -> bool:
 _users_db: dict[str, dict] = {}  # email -> user dict
 
 
+# Phase 7+: in-memory membership store. Key: (tenant_id, user_id).
+# Value: dict with id, tenant_id, user_id, role, created_at, updated_at.
+# This is a CRUD store (mutable). The DB-backed version is in models.py
+# as TenantMembership; the in-memory store is the test seam.
+_memberships_db: dict[tuple[str, str], dict] = {}
+
+
+def reset_memberships_db() -> None:
+    """Clear the in-memory membership store. Test helper."""
+    _memberships_db.clear()
+
+
+def create_membership(
+    *, tenant_id: str, user_id: str, role: str,
+) -> dict:
+    """Idempotent insert: same (tenant_id, user_id) returns existing row.
+
+    Returns a copy of the membership dict so callers cannot mutate
+    the internal store by reference.
+    """
+    key = (tenant_id, user_id)
+    if key in _memberships_db:
+        return dict(_memberships_db[key])
+    from datetime import UTC, datetime
+    row = {
+        "id": str(uuid4()),
+        "tenant_id": tenant_id,
+        "user_id": user_id,
+        "role": role,
+        "created_at": datetime.now(tz=UTC).isoformat(),
+        "updated_at": datetime.now(tz=UTC).isoformat(),
+    }
+    _memberships_db[key] = row
+    return dict(row)
+
+
+def list_memberships_for_tenant(tenant_id: str) -> list[dict]:
+    """Return all memberships for a tenant (in-memory lookup)."""
+    return [
+        dict(v) for k, v in _memberships_db.items() if k[0] == tenant_id
+    ]
+
+
+def get_tenant_owner_email(tenant_id: str) -> Optional[str]:
+    """Return the email of the user with role='tenant_owner' for the tenant.
+
+    The lookup walks _memberships_db (in-memory) for tests + the dev DB.
+    In production this is replaced by a SQL query against
+    models.TenantMembership; the function signature stays the same.
+
+    Returns None when:
+      - No tenant_owner membership exists for the tenant
+      - The membership's user_id is not in _users_db (orphan membership)
+    """
+    for (tid, uid), membership in _memberships_db.items():
+        if tid != tenant_id:
+            continue
+        if membership.get("role") != "tenant_owner":
+            continue
+        # Find the user's email in _users_db.
+        for user_email, user in _users_db.items():
+            if user.get("id") == uid:
+                return str(user_email)
+        # Orphan: user_id in membership but not in _users_db.
+        return None
+    return None
+
+
 def _seed_admin():
     """Create default admin user if none exists."""
     if not _users_db:
