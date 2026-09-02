@@ -252,6 +252,13 @@ def _reset_sea_singletons(monkeypatch):
     except (ImportError, AttributeError):
         pass
 
+    # 4. Phase 7+: in-memory memberships store must not leak between tests.
+    try:
+        from revenue_os.services import auth_service
+        auth_service.reset_memberships_db()
+    except (ImportError, AttributeError):
+        pass
+
     yield
     # No teardown reset — the autouse re-runs on the next test.
 

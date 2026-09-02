@@ -42,6 +42,12 @@ adapted for a phases-as-features project.
   mock-friendly pattern. Action registry in
   `services/sea/skip_if_done.py:STAGE_3_PLATFORM_REGISTRY`. Lazada
   SDK wired but not yet in any action.
+- **TenantMembership model + get_tenant_owner_email** —
+  `models.TenantMembership` + migration 007. New function
+  `services.auth_service.get_tenant_owner_email(tenant_id)` returns
+  the first `tenant_owner` membership's user email. Used by
+  `payout_recon._notify_vat_warning` to send VAT warnings to the
+  real owner (was the placeholder `owner@<tenant_id>`).
 
 ### Changed
 - `models.py:WriteRequest` CheckConstraint now allows 'uploading'.

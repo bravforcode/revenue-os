@@ -259,6 +259,15 @@ Patterns cherry-picked from C:\auto-post\backend (FastAPI + Celery
   - 9 tests (test_sea_write_publisher.py)
 - [ ] Real SeaShopifyClient wiring (Phase 7+) — replace _mock_published_id
   with a call to SeaShopifyClient.{post_product_draft, post_market_config_draft, post_campaign_draft}
+- [x] **Real auth wire for tenant owner email** — DONE (commits cc72f4b + 1a7158f, 2026-09-02).
+  `payout_recon._notify_vat_warning` now calls
+  `auth_service.get_tenant_owner_email(tenant_id)` which walks the
+  new `revenue_os_tenant_memberships` table (via the in-memory
+  `_memberships_db` test seam). On miss, falls back to the
+  placeholder `owner@<tenant_id>` with a `structlog` warning. New
+  helpers: `auth_service.create_membership`, `list_memberships_for_tenant`,
+  `reset_memberships_db`. Migration 007_sea_tenant_memberships adds
+  the table.
 - [x] **Multi-leg write actions** — DONE (commits aafe625 + 6280903 + b2f275a, 2026-09-02).
   `campaign.cross_platform_pilot` fires 3 legs (shopify + tiktok + meta)
   atomically via `_real_publish_for_platform` in
