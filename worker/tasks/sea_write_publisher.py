@@ -309,11 +309,17 @@ _DEFAULT_RETRY_POLICY = RetryPolicy()
 def sea_write_publisher_task(self, request_id: str) -> dict:
     """Celery-bound task that fires the per-leg publisher.
 
-    Retry policy: on PublishError or transient HTTP error, retry up to
-    2 times with exponential backoff (60s, 180s). The async body
-    `sea_write_publisher` is the test seam; this function is the
-    production entry point. Total invocations: 1 initial + 2 retries
-    = 3, capped by Celery's max_retries=2 ceiling.
+    Thin wrapper: delegates to `_run_publisher_sync` (the testable
+    sync body) so the retry + mark_failed logic is also directly
+    callable from unit tests with a fake self.
+    """
+    return _run_publisher_sync(self, request_id)
+
+
+def _run_publisher_sync(task_self, request_id: str) -> dict:
+    """Sync body of sea_write_publisher_task. Callable from tests
+    with a fake self (a stand-in for the Celery task instance) so
+    the retry policy is testable without a real Celery worker.
     """
     import asyncio
     from revenue_os.db import get_db_session
@@ -323,12 +329,12 @@ def sea_write_publisher_task(self, request_id: str) -> dict:
                 return await sea_write_publisher(db, request_id=str(request_id))
         return asyncio.run(_run())
     except PublishError as exc:
-        attempt = self.request.retries
+        attempt = task_self.request.retries
         if attempt >= _DEFAULT_RETRY_POLICY.max_retries:
             _mark_failed_sync(request_id, reason=str(exc))
             raise
         delay = compute_retry_delay(_DEFAULT_RETRY_POLICY, attempt)
-        raise self.retry(exc=exc, countdown=delay)
+        raise task_self.retry(exc=exc, countdown=delay)
     except (
         _httpx.TimeoutException,
         _httpx.HTTPStatusError,
@@ -337,12 +343,12 @@ def sea_write_publisher_task(self, request_id: str) -> dict:
         _httpx.ReadError,
         _httpx.PoolTimeout,
     ) as exc:
-        attempt = self.request.retries
+        attempt = task_self.request.retries
         if attempt >= _DEFAULT_RETRY_POLICY.max_retries:
             _mark_failed_sync(request_id, reason=f"http_transient: {exc}")
             raise
         delay = compute_retry_delay(_DEFAULT_RETRY_POLICY, attempt)
-        raise self.retry(exc=exc, countdown=delay)
+        raise task_self.retry(exc=exc, countdown=delay)
 
 
 def _mark_failed_sync(request_id: str, *, reason: str) -> None:

@@ -231,3 +231,139 @@ def test_sea_write_publisher_task_max_retries_is_2():
     from revenue_os.worker.tasks.sea_write_publisher import sea_write_publisher_task
     # @shared_task returns a Task instance with .max_retries attribute.
     assert sea_write_publisher_task.max_retries == 2
+
+
+# ── Retry path tests (Phase 7+) ───────────────────────────────────
+# These tests prove the bound task's retry policy works end-to-end.
+# We mock the async body + the celery self.retry() method directly,
+# so no real DB / Celery broker is needed.
+
+def test_sea_write_publisher_task_retries_on_publish_error(monkeypatch):
+    """PublishError on attempt 0 → task retries with countdown=60s.
+
+    We mock the body to raise PublishError, then call the sync
+    wrapper directly with a fake self that captures retry() calls.
+    """
+    from revenue_os.worker.tasks.sea_write_publisher import (
+        PublishError,
+        _run_publisher_sync,
+    )
+
+    async def _failing_body(db, *, request_id, fire_leg=None):
+        raise PublishError("simulated leg failure")
+
+    monkeypatch.setattr(
+        "revenue_os.worker.tasks.sea_write_publisher.sea_write_publisher",
+        _failing_body,
+    )
+
+    mark_failed_called: list = []
+    def _spy_mark_failed(*args, **kwargs):
+        mark_failed_called.append((args, kwargs))
+    monkeypatch.setattr(
+        "revenue_os.worker.tasks.sea_write_publisher._mark_failed_sync",
+        _spy_mark_failed,
+    )
+
+    retry_calls: list = []
+    class _Sentinel(Exception):
+        pass
+
+    class _FakeRequest:
+        retries = 0
+
+    class _FakeSelf:
+        request = _FakeRequest()
+
+        def retry(self, *, exc, countdown):
+            retry_calls.append({"exc": exc, "countdown": countdown})
+            raise _Sentinel(f"retry({countdown}s, exc={exc!r})")
+
+    with pytest.raises(_Sentinel):
+        _run_publisher_sync(_FakeSelf(), request_id="00000000-0000-0000-0000-000000000000")
+
+    assert len(retry_calls) == 1
+    assert isinstance(retry_calls[0]["exc"], PublishError)
+    assert retry_calls[0]["countdown"] == 60  # attempt=0 → 60s
+    assert len(mark_failed_called) == 0  # NOT called — below ceiling
+
+
+def test_sea_write_publisher_task_marks_failed_on_max_retries(monkeypatch):
+    """After 2 retries, the row is marked `failed` (HR-04: no third retry)."""
+    from revenue_os.worker.tasks.sea_write_publisher import (
+        PublishError,
+        _run_publisher_sync,
+    )
+
+    async def _failing_body(db, *, request_id, fire_leg=None):
+        raise PublishError("simulated permanent failure")
+
+    monkeypatch.setattr(
+        "revenue_os.worker.tasks.sea_write_publisher.sea_write_publisher",
+        _failing_body,
+    )
+
+    mark_failed_called: list = []
+    def _spy_mark_failed(request_id, *, reason):
+        mark_failed_called.append({"request_id": request_id, "reason": reason})
+    monkeypatch.setattr(
+        "revenue_os.worker.tasks.sea_write_publisher._mark_failed_sync",
+        _spy_mark_failed,
+    )
+
+    class _Sentinel(Exception):
+        pass
+
+    class _FakeRequest:
+        retries = 2  # at the ceiling
+
+    class _FakeSelf:
+        request = _FakeRequest()
+
+        def retry(self, *, exc, countdown):
+            raise _Sentinel(f"retry({countdown}s, exc={exc!r})")
+
+    with pytest.raises(PublishError, match="simulated permanent failure"):
+        _run_publisher_sync(
+            _FakeSelf(), request_id="00000000-0000-0000-0000-000000000000",
+        )
+
+    assert len(mark_failed_called) == 1
+    assert "simulated permanent failure" in mark_failed_called[0]["reason"]
+
+
+def test_sea_write_publisher_task_retries_on_httpx_timeout(monkeypatch):
+    """httpx.TimeoutException → retried as transient (not permanent)."""
+    import httpx
+    from revenue_os.worker.tasks.sea_write_publisher import _run_publisher_sync
+
+    async def _timeout_body(db, *, request_id, fire_leg=None):
+        raise httpx.TimeoutException("simulated 30s timeout", request=None)
+
+    monkeypatch.setattr(
+        "revenue_os.worker.tasks.sea_write_publisher.sea_write_publisher",
+        _timeout_body,
+    )
+
+    retry_calls: list = []
+    class _Sentinel(Exception):
+        pass
+
+    class _FakeRequest:
+        retries = 0
+
+    class _FakeSelf:
+        request = _FakeRequest()
+
+        def retry(self, *, exc, countdown):
+            retry_calls.append({"exc": exc, "countdown": countdown})
+            raise _Sentinel(f"retry({countdown}s, exc={exc!r})")
+
+    with pytest.raises(_Sentinel):
+        _run_publisher_sync(
+            _FakeSelf(), request_id="00000000-0000-0000-0000-000000000000",
+        )
+
+    assert len(retry_calls) == 1
+    assert isinstance(retry_calls[0]["exc"], httpx.TimeoutException)
+    assert retry_calls[0]["countdown"] == 60

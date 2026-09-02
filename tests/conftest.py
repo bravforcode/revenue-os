@@ -254,3 +254,39 @@ def _reset_sea_singletons(monkeypatch):
 
     yield
     # No teardown reset — the autouse re-runs on the next test.
+
+
+async def _make_write_request_for_test(db, *, action: str = "shopify.product_price_draft"):
+    """Insert a WriteApproval (consumed) + WriteRequest pair for retry tests.
+
+    Returns the request_id as a string. The caller is responsible for
+    cleanup (the db_session fixture deletes rows at the end of the test).
+    Used by tests/test_sea_write_publisher.py retry tests.
+    """
+    from datetime import UTC, datetime, timedelta
+    from uuid import uuid4
+    from revenue_os.models import WriteApproval, WriteRequest
+    from revenue_os.services.sea.write_approvals import create_approval
+
+    tenant_id = "t-retry-test"
+    approval = await create_approval(
+        db,
+        tenant_id=tenant_id,
+        requester="alice@graxia",
+        approver_1="bob@graxia",
+        approver_2="carol@graxia",
+        action=action,
+        payload={"product_id": "1", "variant_id": "2", "new_price": "10.00"},
+    )
+    request_id = str(uuid4())
+    row = WriteRequest(
+        id=request_id,
+        tenant_id=tenant_id,
+        action=action,
+        approval_id=approval.approval_id,
+        payload={"product_id": "1", "variant_id": "2", "new_price": "10.00"},
+        status="pending",
+    )
+    db.add(row)
+    await db.commit()
+    return request_id
