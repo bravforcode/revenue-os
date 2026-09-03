@@ -383,6 +383,7 @@ class _StubRequestRow:
 
 def test_dispatcher_routes_shopify_to_shopify_publisher(monkeypatch):
     """platform='shopify' → _real_publish_shopify called."""
+    import asyncio
     from revenue_os.worker.tasks.sea_write_publisher import _real_publish_for_platform
 
     called_with: list = []
@@ -397,8 +398,7 @@ def test_dispatcher_routes_shopify_to_shopify_publisher(monkeypatch):
     )
 
     row = _StubRequestRow(action="shopify.product_price_draft")
-    import asyncio
-    published_id = asyncio.get_event_loop().run_until_complete(
+    published_id = asyncio.run(
         _real_publish_for_platform("shopify", row, approval_payload={"a": 1})
     )
     assert published_id == "gid://shopify/Product/abc"
@@ -409,6 +409,7 @@ def test_dispatcher_routes_shopify_to_shopify_publisher(monkeypatch):
 
 def test_dispatcher_routes_tiktok_to_sea_tiktok_client(monkeypatch):
     """platform='tiktok' → SeaTikTokClient.publish called, returns id."""
+    import asyncio
     from revenue_os.worker.tasks.sea_write_publisher import _real_publish_for_platform
     from revenue_os.services.sea import tiktok_sdk
 
@@ -422,8 +423,7 @@ def test_dispatcher_routes_tiktok_to_sea_tiktok_client(monkeypatch):
     monkeypatch.setattr(tiktok_sdk, "SeaTikTokClient", lambda **kw: _FakeClient())
 
     row = _StubRequestRow(action="campaign.cross_platform_pilot")
-    import asyncio
-    published_id = asyncio.get_event_loop().run_until_complete(
+    published_id = asyncio.run(
         _real_publish_for_platform("tiktok", row, approval_payload={"x": 2})
     )
     assert published_id == "tt_stub_123"
@@ -432,6 +432,7 @@ def test_dispatcher_routes_tiktok_to_sea_tiktok_client(monkeypatch):
 
 def test_dispatcher_routes_meta_to_sea_meta_client(monkeypatch):
     """platform='meta' → SeaMetaClient.publish called, returns id."""
+    import asyncio
     from revenue_os.worker.tasks.sea_write_publisher import _real_publish_for_platform
     from revenue_os.services.sea import meta_sdk
 
@@ -445,8 +446,7 @@ def test_dispatcher_routes_meta_to_sea_meta_client(monkeypatch):
     monkeypatch.setattr(meta_sdk, "SeaMetaClient", lambda **kw: _FakeClient())
 
     row = _StubRequestRow(action="campaign.cross_platform_pilot")
-    import asyncio
-    published_id = asyncio.get_event_loop().run_until_complete(
+    published_id = asyncio.run(
         _real_publish_for_platform("meta", row, approval_payload={"y": 3})
     )
     assert published_id == "meta_stub_456"
@@ -455,11 +455,11 @@ def test_dispatcher_routes_meta_to_sea_meta_client(monkeypatch):
 
 def test_dispatcher_unknown_platform_falls_back_to_mock(monkeypatch):
     """Unknown platform → _mock_published_id returns deterministic id."""
+    import asyncio
     from revenue_os.worker.tasks.sea_write_publisher import _real_publish_for_platform
 
     row = _StubRequestRow(action="unknown.action", request_id="row-xyz")
-    import asyncio
-    published_id = asyncio.get_event_loop().run_until_complete(
+    published_id = asyncio.run(
         _real_publish_for_platform("unknown_platform", row)
     )
     assert published_id.startswith("unknown_platform_")

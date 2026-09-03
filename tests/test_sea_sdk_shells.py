@@ -159,12 +159,11 @@ def test_vault_sdk_read_master_key_rejects_placeholder():
 
 def test_sea_tiktok_client_mock_mode_returns_deterministic_id(monkeypatch):
     """No TIKTOK_SHOP_ACCESS_TOKEN env var → mock mode → no HTTP fired."""
+    import asyncio
     monkeypatch.delenv("TIKTOK_SHOP_ACCESS_TOKEN", raising=False)
     from revenue_os.services.sea.tiktok_sdk import SeaTikTokClient
     client = SeaTikTokClient(shop_id="shop-1", access_token="ignored")
-
-    import asyncio
-    result = asyncio.get_event_loop().run_until_complete(
+    result = asyncio.run(
         client.publish(action="campaign.cross_platform_pilot", payload={})
     )
     assert result["mock"] is True
@@ -174,9 +173,10 @@ def test_sea_tiktok_client_mock_mode_returns_deterministic_id(monkeypatch):
 
 def test_sea_tiktok_client_real_mode_uses_injected_http(monkeypatch):
     """With env var set + injected http_client, publish() delegates to http."""
+    import asyncio
+    from unittest.mock import MagicMock, AsyncMock
     monkeypatch.setenv("TIKTOK_SHOP_ACCESS_TOKEN", "tt_real_token_xxx")
     from revenue_os.services.sea.tiktok_sdk import SeaTikTokClient
-    from unittest.mock import MagicMock, AsyncMock
     fake_http = MagicMock()
     fake_response = MagicMock()
     fake_response.json.return_value = {"data": {"publish_id": "tt_real_12345"}}
@@ -185,8 +185,7 @@ def test_sea_tiktok_client_real_mode_uses_injected_http(monkeypatch):
     client = SeaTikTokClient(
         shop_id="shop-1", access_token="tt_real_token_xxx", http_client=fake_http,
     )
-    import asyncio
-    result = asyncio.get_event_loop().run_until_complete(
+    result = asyncio.run(
         client.publish(action="campaign.cross_platform_pilot", payload={"product_id": "1"})
     )
     assert result["mock"] is False
@@ -196,12 +195,11 @@ def test_sea_tiktok_client_real_mode_uses_injected_http(monkeypatch):
 
 def test_sea_meta_client_mock_mode_returns_deterministic_id(monkeypatch):
     """No META_ADS_ACCESS_TOKEN env var → mock mode → no HTTP fired."""
+    import asyncio
     monkeypatch.delenv("META_ADS_ACCESS_TOKEN", raising=False)
     from revenue_os.services.sea.meta_sdk import SeaMetaClient
     client = SeaMetaClient(ad_account_id="act_1", access_token="ignored")
-
-    import asyncio
-    result = asyncio.get_event_loop().run_until_complete(
+    result = asyncio.run(
         client.publish(action="campaign.cross_platform_pilot", payload={})
     )
     assert result["mock"] is True
@@ -210,9 +208,10 @@ def test_sea_meta_client_mock_mode_returns_deterministic_id(monkeypatch):
 
 def test_sea_meta_client_real_mode_uses_injected_http(monkeypatch):
     """With env var set + injected http_client, publish() delegates to http."""
+    import asyncio
+    from unittest.mock import MagicMock, AsyncMock
     monkeypatch.setenv("META_ADS_ACCESS_TOKEN", "meta_real_token_xxx")
     from revenue_os.services.sea.meta_sdk import SeaMetaClient
-    from unittest.mock import MagicMock, AsyncMock
     fake_http = MagicMock()
     fake_response = MagicMock()
     fake_response.json.return_value = {"id": "meta_real_99999"}
@@ -221,8 +220,7 @@ def test_sea_meta_client_real_mode_uses_injected_http(monkeypatch):
     client = SeaMetaClient(
         ad_account_id="act_1", access_token="meta_real_token_xxx", http_client=fake_http,
     )
-    import asyncio
-    result = asyncio.get_event_loop().run_until_complete(
+    result = asyncio.run(
         client.publish(action="campaign.cross_platform_pilot", payload={"campaign_id": "1"})
     )
     assert result["mock"] is False
@@ -231,12 +229,11 @@ def test_sea_meta_client_real_mode_uses_injected_http(monkeypatch):
 
 def test_sea_lazada_client_mock_mode_returns_deterministic_id(monkeypatch):
     """No LAZADA_APP_KEY env var → mock mode → no HTTP fired."""
+    import asyncio
     monkeypatch.delenv("LAZADA_APP_KEY", raising=False)
     from revenue_os.services.sea.lazada_sdk import SeaLazadaClient
     client = SeaLazadaClient(app_key="ignored", app_secret="ignored", region="TH")
-
-    import asyncio
-    result = asyncio.get_event_loop().run_until_complete(
+    result = asyncio.run(
         client.publish(action="campaign.cross_platform_pilot", payload={})
     )
     assert result["mock"] is True
@@ -245,9 +242,10 @@ def test_sea_lazada_client_mock_mode_returns_deterministic_id(monkeypatch):
 
 def test_sea_lazada_client_real_mode_uses_injected_http(monkeypatch):
     """With env var set + injected http_client, publish() delegates to http."""
+    import asyncio
+    from unittest.mock import MagicMock, AsyncMock
     monkeypatch.setenv("LAZADA_APP_KEY", "lazada_real_xxx")
     from revenue_os.services.sea.lazada_sdk import SeaLazadaClient
-    from unittest.mock import MagicMock, AsyncMock
     fake_http = MagicMock()
     fake_response = MagicMock()
     fake_response.json.return_value = {"data": {"product_id": "777777"}}
@@ -257,8 +255,7 @@ def test_sea_lazada_client_real_mode_uses_injected_http(monkeypatch):
         app_key="lazada_real_xxx", app_secret="lazada_secret_xxx",
         region="TH", http_client=fake_http,
     )
-    import asyncio
-    result = asyncio.get_event_loop().run_until_complete(
+    result = asyncio.run(
         client.publish(action="campaign.cross_platform_pilot", payload={})
     )
     assert result["mock"] is False
