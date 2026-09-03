@@ -35,7 +35,7 @@ async def test_queue_email(db_session: AsyncSession):
 async def test_queue_email_idempotency(db_session: AsyncSession):
     """Test that queuing same email twice returns same record."""
     email_key = "test_email_001"
-    
+
     email1 = await EmailService.queue_email(
         db=db_session,
         to_email="test@example.com",
@@ -43,7 +43,7 @@ async def test_queue_email_idempotency(db_session: AsyncSession):
         body="Test body",
         email_key=email_key,
     )
-    
+
     email2 = await EmailService.queue_email(
         db=db_session,
         to_email="test@example.com",
@@ -51,8 +51,54 @@ async def test_queue_email_idempotency(db_session: AsyncSession):
         body="Test body",
         email_key=email_key,
     )
-    
+
     assert email1.id == email2.id
+
+
+# ── Phase 7+ onboarding / dunning sequences ────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_onboarding_sequence_idempotent_within_a_day(
+    db_session: AsyncSession,
+):
+    """Calling queue_onboarding_sequence twice in the same day yields
+    the same email_key -> the second call is a no-op."""
+    from ..services.email_service import EmailService as _ES
+    e1 = await _ES.queue_onboarding_sequence(
+        db=db_session,
+        tenant_id="t-1", email="on@example.com",
+        kind="welcome",
+        subject="Welcome",
+        body="hi",
+    )
+    e2 = await _ES.queue_onboarding_sequence(
+        db=db_session,
+        tenant_id="t-1", email="on@example.com",
+        kind="welcome",
+        subject="Welcome (retry)",
+        body="hi (retry)",
+    )
+    assert e1.id == e2.id
+    # Subject of the first call sticks; second body is ignored.
+    assert e2.subject == "Welcome"
+
+
+@pytest.mark.asyncio
+async def test_onboarding_sequence_same_kind_different_tenants(
+    db_session: AsyncSession,
+):
+    """Different tenant_id -> different email_key -> two distinct rows."""
+    from ..services.email_service import EmailService as _ES
+    a = await _ES.queue_onboarding_sequence(
+        db=db_session, tenant_id="t-a", email="x@example.com",
+        kind="welcome", subject="A", body="a",
+    )
+    b = await _ES.queue_onboarding_sequence(
+        db=db_session, tenant_id="t-b", email="x@example.com",
+        kind="welcome", subject="B", body="b",
+    )
+    assert a.id != b.id
 
 
 @pytest.mark.asyncio

@@ -42,6 +42,34 @@ class EmailService:
     Email queue management service with retry logic.
     Integrates with Resend API for actual email delivery.
     """
+
+    @staticmethod
+    async def queue_onboarding_sequence(
+        db: AsyncSession,
+        *,
+        tenant_id: str,
+        email: str,
+        kind: str,
+        subject: str,
+        body: str,
+        html_body: str | None = None,
+    ):
+        """Phase 7+: queue a lifecycle email idempotently.
+
+        email_key = f"{kind}_{tenant_id}_{YYYYMMDD}" — first call
+        of the day queues, subsequent calls are no-ops via the
+        existing email_key dedupe path.
+        """
+        from datetime import UTC, datetime
+        stamp = datetime.now(tz=UTC).strftime("%Y%m%d")
+        return await EmailService.queue_email(
+            db=db,
+            to_email=email,
+            subject=subject,
+            body=body,
+            html_body=html_body,
+            email_key=f"{kind}_{tenant_id}_{stamp}",
+        )
     
     @staticmethod
     async def queue_email(
