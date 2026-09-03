@@ -27,6 +27,48 @@ async def _check_database() -> dict:
         return {"status": "unhealthy", "error": str(e)}
 
 
+async def _check_audit_chain() -> dict:
+    """Verify the SHA-256 audit hash chain integrity.
+
+    Reads every revenue_os_audit_logs row in order and checks that
+    each row's `prev_hash` equals the preceding row's `event_hash`
+    (or GENESIS for the first). The `event_hash` itself is not
+    recomputed because canonical bytes are not stored on the row;
+    the chain-continuity check catches the "operator inserted a
+    row directly via SQL" and "row was deleted/mutated" cases the
+    spec requires (per OPERATIONS.md: Audit chain verification).
+
+    Returns healthy only when every row's prev_hash matches.
+    Returns degraded on the first mismatch or any DB error —
+    readiness for /ready fails-closed.
+    """
+    try:
+        from ..db import get_db_session
+        from ..models import AuditLog
+        from sqlalchemy import select
+        from ..core.sea.audit_chain import GENESIS_HASH
+        async with get_db_session() as session:
+            result = await session.execute(
+                select(AuditLog)
+                .order_by(AuditLog.created_at.asc(), AuditLog.id.asc())
+            )
+            rows = result.scalars().all()
+            prev = GENESIS_HASH
+            for row in rows:
+                if (row.prev_hash or "") != prev:
+                    return {
+                        "status": "unhealthy",
+                        "error": (
+                            f"audit chain break at {row.id} "
+                            f"(prev_hash mismatch; expected continuation from {prev[:12]!r})"
+                        ),
+                    }
+                prev = row.event_hash
+        return {"status": "healthy", "events_verified": len(rows)}
+    except Exception as e:
+        return {"status": "unhealthy", "error": str(e)}
+
+
 async def _check_redis() -> dict:
     """Check Redis connectivity."""
     try:
@@ -79,6 +121,45 @@ async def basic_health():
     return {"status": "ok", "timestamp": datetime.now(timezone.utc).isoformat()}
 
 
+@router.get("/ready")
+async def readiness():
+    """Production readiness gate (no auth, fail-closed).
+
+    Returns 200 only when ALL of:
+      - PostgreSQL reachable
+      - Redis reachable
+      - environment vars healthy
+      - audit chain verifies
+    Returns 503 with per-check detail otherwise. Used as a
+    deploy-time gate and a Kubernetes readinessProbe.
+    """
+    from fastapi.responses import JSONResponse
+
+    db_check = await _check_database()
+    redis_check = await _check_redis()
+    env_check = _check_env()
+    audit_check = await _check_audit_chain()
+
+    all_healthy = all(
+        c["status"] == "healthy" for c in
+        [db_check, redis_check, env_check, audit_check]
+    )
+    payload = {
+        "status": "ready" if all_healthy else "not_ready",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "checks": {
+            "database": db_check,
+            "redis": redis_check,
+            "environment": env_check,
+            "audit_chain": audit_check,
+        },
+    }
+    return JSONResponse(
+        content=payload,
+        status_code=200 if all_healthy else 503,
+    )
+
+
 @router.get("/health/deep")
 async def deep_health(current_user: dict = Depends(get_current_user)):
     """Deep health check — checks all dependencies (auth required)."""
@@ -86,10 +167,11 @@ async def deep_health(current_user: dict = Depends(get_current_user)):
     redis_check = await _check_redis()
     celery_check = await _check_celery()
     env_check = _check_env()
+    audit_check = await _check_audit_chain()
 
     all_healthy = all(
         c["status"] == "healthy"
-        for c in [db_check, redis_check, celery_check, env_check]
+        for c in [db_check, redis_check, celery_check, env_check, audit_check]
     )
 
     return {
@@ -100,5 +182,6 @@ async def deep_health(current_user: dict = Depends(get_current_user)):
             "redis": redis_check,
             "celery": celery_check,
             "environment": env_check,
+            "audit_chain": audit_check,
         },
     }
