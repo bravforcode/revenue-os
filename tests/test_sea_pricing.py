@@ -8,6 +8,7 @@ After 3 paid diagnostics:
 """
 from __future__ import annotations
 
+import inspect
 from decimal import Decimal
 
 import pytest
@@ -16,6 +17,10 @@ from revenue_os.services.sea.pricing import (
     CONTINUE_MARGIN,
     COST_OVER_PRICE,
     PAUSE_MARGIN,
+    PRICE_PER_DIAGNOSTIC_THB,
+    TIERS,
+    ANNUAL_DISCOUNT_PCT,
+    annual_price,
     review_pricing,
 )
 
@@ -59,3 +64,44 @@ def test_empty_delivery_rejected():
 def test_zero_price_rejected():
     with pytest.raises(ValueError):
         review_pricing([(Decimal("100"), Decimal("0"))])
+
+
+# ── Phase 7+ tier packaging ────────────────────────────────────────────
+
+
+def test_tiers_present_and_strictly_ordered():
+    """Diagnostic < Pilot < Retainer; diagnostic matches the flat price."""
+    assert TIERS["diagnostic"] == PRICE_PER_DIAGNOSTIC_THB
+    assert TIERS["diagnostic"] < TIERS["pilot"] < TIERS["retainer"]
+
+
+def test_pilot_covers_5_diagnostic_worth_of_half_cost():
+    """Pilot must cover ≥ 5 diagnostics' half-cost delivery (sanity)."""
+    from revenue_os.services.sea.pricing import CostBreakdown
+    breakdown = CostBreakdown(
+        llm_input_tokens=200_000, llm_output_tokens=50_000, labor_minutes=60,
+        shopify_api_call=20,
+    )
+    five_diag_var = breakdown.total() * 5
+    # Pilot must be at least 2.5x one diagnostic (covers 5x half-cost).
+    assert TIERS["pilot"] >= five_diag_var
+
+
+def test_annual_price_applies_17pct_discount_quantized_to_baht():
+    """Annual = 12 * monthly * (1 - 17%), rounded to whole baht."""
+    monthly = TIERS["pilot"]
+    expected = (monthly * 12 * (1 - ANNUAL_DISCOUNT_PCT)).quantize(Decimal("1"))
+    assert annual_price(monthly) == expected
+    # Sanity: discount > 0 and < 50% (2 months free, not 6).
+    assert Decimal("0") < ANNUAL_DISCOUNT_PCT < Decimal("0.5")
+
+
+def test_review_pricing_signature_unchanged_after_tier_addition():
+    """Phase 7+ must not break the existing Phase 2 review_pricing contract."""
+    import inspect
+
+    sig = inspect.signature(review_pricing)
+    assert list(sig.parameters) == ["delivered"]
+    # Existing action: continue
+    d = review_pricing([(Decimal("1000"), Decimal("3000"))] * 3)
+    assert d.action == "continue"

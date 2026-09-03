@@ -91,6 +91,22 @@ def review_pricing(
 # Phase 2 internal proof runs. Phase 3+ may add per-tier pricing.
 PRICE_PER_DIAGNOSTIC_THB = Decimal("4900")
 
+# Phase 7+ tier packaging. 17% annual discount (≈ 2 months free). Add-on
+# but does NOT change review_pricing() (Phase 2 kill-switch signal) so
+# the existing pricing model is untouched.
+TIERS: dict[str, Decimal] = {
+    "diagnostic": Decimal("4900"),
+    "pilot": Decimal("29000"),
+    "retainer": Decimal("59000"),
+}
+ANNUAL_DISCOUNT_PCT = Decimal("0.17")
+
+
+def annual_price(monthly: Decimal) -> Decimal:
+    """Apply 17% annual discount to a monthly price, quantized to ฿1."""
+    return (monthly * 12 * (1 - ANNUAL_DISCOUNT_PCT)).quantize(Decimal("1"))
+
+
 # Deterministic per-unit cost table (spec L327-331). Internal proof, so we
 # use a fixed table. Phase 3+ replaces with real LLM token tracking.
 COST_TABLE: dict[str, Decimal] = {

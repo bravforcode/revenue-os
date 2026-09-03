@@ -55,6 +55,60 @@ class ReportIndex(BaseModel):
     reports: list[ReportSummary]
 
 
+class TierPricing(BaseModel):
+    """Phase 7+ tier packaging for the SEA proof-to-profit surface."""
+    tier: str
+    monthly_thb: str
+    annual_thb: str
+    annual_discount_pct: str
+    description: str
+
+
+class TierPricingList(BaseModel):
+    tiers: list[TierPricing]
+
+
+# Phase 7+ tier descriptions (not in pricing.py — UI copy).
+_TIER_DESCRIPTIONS: dict[str, str] = {
+    "diagnostic": (
+        "One proof-to-profit report: 24h orders review + decision "
+        "(go / pause / gather_data / blocked) + recommendations."
+    ),
+    "pilot": (
+        "1 channel read-only + 1 write distribution per month. Includes "
+        "the diagnostic + 2 follow-up reviews + monthly margin check."
+    ),
+    "retainer": (
+        "Monthly diagnostic + 4 follow-ups + quarterly quota reset + "
+        "priority Slack channel + annual strategy review."
+    ),
+}
+
+
+@router.get("/tiers", response_model=TierPricingList)
+async def list_sea_tiers() -> TierPricingList:
+    """List the SEA proof-to-profit tiers (diagnostic / pilot / retainer).
+
+    Public endpoint (no tenant gate): the pricing page on the
+    dashboard reads this to render the 3-column comparison.
+    """
+    from revenue_os.services.sea.pricing import (
+        ANNUAL_DISCOUNT_PCT,
+        TIERS,
+        annual_price,
+    )
+    out: list[TierPricing] = []
+    for name, monthly in TIERS.items():
+        out.append(TierPricing(
+            tier=name,
+            monthly_thb=f"{monthly:,.0f}",
+            annual_thb=f"{annual_price(monthly):,.0f}",
+            annual_discount_pct=f"{ANNUAL_DISCOUNT_PCT:.0%}",
+            description=_TIER_DESCRIPTIONS.get(name, ""),
+        ))
+    return TierPricingList(tiers=out)
+
+
 def _build_pdf(report: Report) -> bytes:
     """Phase 5+ real PDF renderer.
 
