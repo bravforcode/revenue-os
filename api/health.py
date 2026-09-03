@@ -69,6 +69,55 @@ async def _check_audit_chain() -> dict:
         return {"status": "unhealthy", "error": str(e)}
 
 
+def _check_alembic_head() -> dict:
+    """Check the DB alembic version matches the head revision.
+
+    Uses the synchronous alembic.runtime.migration.MigrationContext
+    over the configured DATABASE_URL. Runs offline (no app
+    dependency) and is fast (one round-trip). Fails-closed on any
+    error so a half-applied deploy doesn't slip past the
+    readiness gate.
+    """
+    try:
+        import os
+        from alembic.config import Config
+        from alembic.runtime.migration import MigrationContext
+        from sqlalchemy import create_engine, text
+
+        database_url = os.getenv("DATABASE_URL")
+        if not database_url:
+            return {"status": "unhealthy", "error": "DATABASE_URL not set"}
+        # Alembic stores the current version in alembic_version; one
+        # row, one column. Synchronous engine is fine for /ready.
+        sync_url = database_url.replace("+asyncpg", "")
+        engine = create_engine(sync_url, pool_pre_ping=True)
+        try:
+            with engine.connect() as conn:
+                ctx = MigrationContext.configure(conn)
+                current = ctx.get_current_revision()
+        finally:
+            engine.dispose()
+
+        # Head revision: read the script directory from alembic.ini.
+        cfg = Config(os.getenv("ALEMBIC_CONFIG", "alembic.ini"))
+        from alembic.script import ScriptDirectory
+
+        script = ScriptDirectory.from_config(cfg)
+        heads = script.get_heads()
+        if not heads:
+            return {"status": "unhealthy", "error": "no alembic head revisions configured"}
+        if current not in heads:
+            return {
+                "status": "unhealthy",
+                "error": f"alembic behind head: current={current!r} head={heads!r}",
+                "current": current,
+                "head": heads,
+            }
+        return {"status": "healthy", "current": current, "head": heads}
+    except Exception as e:
+        return {"status": "unhealthy", "error": str(e)}
+
+
 async def _check_redis() -> dict:
     """Check Redis connectivity."""
     try:
@@ -139,10 +188,11 @@ async def readiness():
     redis_check = await _check_redis()
     env_check = _check_env()
     audit_check = await _check_audit_chain()
+    alembic_check = _check_alembic_head()
 
     all_healthy = all(
         c["status"] == "healthy" for c in
-        [db_check, redis_check, env_check, audit_check]
+        [db_check, redis_check, env_check, audit_check, alembic_check]
     )
     payload = {
         "status": "ready" if all_healthy else "not_ready",
@@ -152,6 +202,7 @@ async def readiness():
             "redis": redis_check,
             "environment": env_check,
             "audit_chain": audit_check,
+            "alembic": alembic_check,
         },
     }
     return JSONResponse(

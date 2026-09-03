@@ -161,6 +161,30 @@ class BillingService:
         db.add(sub)
         await db.commit()
         logger.info("subscription_created_webhook", stripe_subscription_id=sid)
+
+        # Phase 7+ welcome email (idempotent via email_key).
+        try:
+            from .email_service import EmailService
+            customer_email = metadata.get("customer_email") or ""
+            if customer_email:
+                await EmailService.queue_onboarding_sequence(
+                    db,
+                    tenant_id=metadata.get("tenant_id") or customer_email,
+                    email=customer_email,
+                    kind="welcome",
+                    subject="Welcome to Graxia Revenue OS",
+                    body=(
+                        "Hi,\n\n"
+                        "Your subscription is active. Your proof-to-profit report "
+                        "is generated nightly from your orders — view it in the "
+                        "dashboard under Reports.\n\n"
+                        "Reply to this email with any questions.\n\n"
+                        "The Graxia team"
+                    ),
+                )
+        except Exception as exc:  # best-effort; never block the webhook
+            logger.warning("welcome_email_queue_failed", error=str(exc))
+
         return sub
 
     @staticmethod
