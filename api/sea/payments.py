@@ -172,21 +172,37 @@ async def stripe_webhook(
         paid_at=paid_at,
         stripe_session_id=str(obj.get("id", "")),
     )
+    session_id = str(obj.get("id", ""))
+    if session_id and not quota.claim_session(session_id):
+        return SeaPaymentAccepted(
+            accepted=True,
+            batch_id=None,
+            reason=f"already_processed session_id={session_id!r}",
+            quarter=str(quarter),
+            channels_used=sorted(quota.channels_used(tenant_id, quarter, paid_at)),
+        )
 
     try:
         quota.record_payment(event)
     except QuotaExceeded as exc:
         # Return 200 (ack) but accepted=False so the dashboard can
         # show a refund instruction. Stripe will not retry.
+        # Release the claim: a later legitimate retry must be able
+        # to re-attempt (else replay would flip to accepted=True).
+        if session_id:
+            quota.unclaim_session(session_id)
         return SeaPaymentAccepted(
             accepted=False,
             reason=str(exc),
             quarter=str(quarter),
             channels_used=sorted(quota.channels_used(tenant_id, quarter, paid_at)),
         )
+    # (Session already claimed above; the claim doubles as the
+    # seen-marker, so no separate mark call is needed.)
 
     # Mock-mode enqueue: use DiagnosticQueue when present, else no-op.
     batch_id: str | None = None
+    enqueue_error: str | None = None
     try:
         from revenue_os.services.sea.diagnostic_queue import (
             DiagnosticQueue,
@@ -201,14 +217,20 @@ async def stripe_webhook(
     except ImportError:
         # diagnostic_queue unavailable in this execution context; skip.
         batch_id = None
-    except Exception:
+    except Exception as exc:
         # DiagnosticQueue exists but the enqueue failed (e.g. kill switch).
+        # Release the claim so a manual re-POST can re-attempt instead of
+        # hitting already_processed; surface the failure in reason.
         # We still ack Stripe; the diagnostic flow can be retried manually.
+        if session_id:
+            quota.unclaim_session(session_id)
         batch_id = None
+        enqueue_error = f"enqueue_failed: {exc}"
 
     return SeaPaymentAccepted(
         accepted=True,
         batch_id=batch_id,
+        reason=enqueue_error,
         quarter=str(quarter),
         channels_used=sorted(quota.channels_used(tenant_id, quarter, paid_at)),
     )

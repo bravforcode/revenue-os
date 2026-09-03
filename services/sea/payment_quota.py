@@ -79,6 +79,8 @@ class PaymentQuotaTracker:
         self._by_quarter: dict[tuple[str, CalendarQuarter], set[str]] = {}
         # Audit log: ordered list of accepted events (in-process only).
         self._events: list[PaymentEvent] = []
+        self._seen_sessions: set[str] = set()
+        self._sessions_quarter: CalendarQuarter | None = None
 
     def channels_used(
         self,
@@ -92,6 +94,37 @@ class PaymentQuotaTracker:
         with self._lock:
             return set(self._by_quarter.get((tenant_id, quarter), set()))
 
+    def has_seen_session(self, session_id: str | None) -> bool:
+        """Return True if session_id was already claimed/seen."""
+        if not session_id:
+            return False
+        with self._lock:
+            return session_id in self._seen_sessions
+
+    def mark_session_seen(self, session_id: str | None) -> None:
+        """Mark session_id as seen (thin wrapper, ignores result)."""
+        if not session_id:
+            return
+        with self._lock:
+            self._seen_sessions.add(session_id)
+
+    def claim_session(self, session_id: str | None) -> bool:
+        """Atomically claim session_id; False if already seen."""
+        if not session_id:
+            return True
+        with self._lock:
+            if session_id in self._seen_sessions:
+                return False
+            self._seen_sessions.add(session_id)
+            return True
+
+    def unclaim_session(self, session_id: str | None) -> None:
+        """Release a prior claim so a retry can re-attempt (empty-safe)."""
+        if not session_id:
+            return
+        with self._lock:
+            self._seen_sessions.discard(session_id)
+
     def record_payment(
         self,
         event: PaymentEvent,
@@ -100,6 +133,9 @@ class PaymentQuotaTracker:
         payment would put the tenant over MAX_CHANNELS_PER_QUARTER."""
         quarter = CalendarQuarter.from_date(event.paid_at)
         with self._lock:
+            if self._sessions_quarter is not None and self._sessions_quarter != quarter:
+                self._seen_sessions.clear()
+            self._sessions_quarter = quarter
             used = self._by_quarter.setdefault((event.tenant_id, quarter), set())
             if event.channel in used:
                 # Same channel in same quarter: idempotent accept.
@@ -119,6 +155,8 @@ class PaymentQuotaTracker:
         """Test helper: clear all state (optionally scoped to a tenant)."""
         with self._lock:
             if tenant_id is None:
+                self._seen_sessions.clear()
+                self._sessions_quarter = None
                 self._by_quarter.clear()
                 self._events.clear()
             else:

@@ -237,6 +237,14 @@ def _reset_sea_singletons(monkeypatch):
         get_quota_tracker().reset()
     except (ImportError, AttributeError):
         pass
+    # 1b. Same tracker under the graxia alias identity (served copy).
+    try:
+        from graxia.packages.revenue_os.api.sea.payments import (
+            get_quota_tracker as _graxia_get_tracker,
+        )
+        _graxia_get_tracker().reset()
+    except (ImportError, AttributeError):
+        pass
 
     # 2. Outbox subscriber registry (services/sea/outbox_fanout.py)
     try:
