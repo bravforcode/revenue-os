@@ -673,3 +673,71 @@ class TestTenantIntegration:
         # No context — no filter
         query = filter_by_tenant(select(Order), Order)
         assert query.whereclause is None
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# 7. Prod Startup Secrets Gate (fail-closed)
+# ═══════════════════════════════════════════════════════════════════════════
+
+def _import_assert_prod_secrets(monkeypatch):
+    """Import assert_prod_secrets from api.main.
+
+    api.main executes create_app() at import, which mounts the SEA routers.
+    In this worktree the bare `revenue_os.*` identity is unresolvable, so the
+    api/sea/diagnostics.py fallback (`from services...`) blows up on the
+    services/__init__ relative import (pre-existing, out of scope for this
+    task). Stub the four SEA router modules so the gate logic imports alone.
+    """
+    import sys
+    import types
+
+    from fastapi import APIRouter
+    for _prefix in (
+        "graxia.packages.revenue_os.api.sea",
+        "graxia.pkgs.revenue_os.api.sea",
+    ):
+        for _leaf in ("diagnostics", "writes", "payments", "reports"):
+            _name = f"{_prefix}.{_leaf}"
+            if _name not in sys.modules:
+                _stub = types.ModuleType(_name)
+                _stub.router = APIRouter()
+                monkeypatch.setitem(sys.modules, _name, _stub)
+    from api.main import assert_prod_secrets
+    return assert_prod_secrets
+
+
+class TestProdStartupSecretsGate:
+    """Fail-closed startup check: prod must not boot on placeholder secrets."""
+
+    def test_prod_startup_rejects_placeholder_secrets(self, monkeypatch):
+        """APP_ENV=production + placeholder values → RuntimeError."""
+        assert_prod_secrets = _import_assert_prod_secrets(monkeypatch)
+        monkeypatch.setenv("APP_ENV", "production")
+        monkeypatch.setenv("JWT_SECRET_KEY", "short-dev-secret")
+        monkeypatch.setenv("JWT_SECRET", "short-dev-secret")
+        monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_xxx")
+        monkeypatch.setenv("CORS_ORIGINS", "*")
+        with pytest.raises(RuntimeError, match="JWT_SECRET|STRIPE|CORS"):
+            assert_prod_secrets()
+
+    def test_dev_startup_returns_none(self, monkeypatch):
+        """APP_ENV=development → gate returns None without raising."""
+        assert_prod_secrets = _import_assert_prod_secrets(monkeypatch)
+        monkeypatch.setenv("APP_ENV", "development")
+        monkeypatch.delenv("JWT_SECRET_KEY", raising=False)
+        monkeypatch.delenv("JWT_SECRET", raising=False)
+        monkeypatch.delenv("ENCRYPTION_KEY", raising=False)
+        monkeypatch.delenv("STRIPE_SECRET_KEY", raising=False)
+        monkeypatch.delenv("CORS_ORIGINS", raising=False)
+        assert assert_prod_secrets() is None
+
+    def test_prod_startup_accepts_valid_config(self, monkeypatch):
+        import base64
+        import os
+        monkeypatch.setenv("APP_ENV", "production")
+        monkeypatch.setenv("JWT_SECRET", "x" * 40)
+        monkeypatch.delenv("JWT_SECRET_KEY", raising=False)
+        monkeypatch.setenv("ENCRYPTION_KEY", base64.b64encode(os.urandom(32)).decode())
+        monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_live_xxx")
+        monkeypatch.setenv("CORS_ORIGINS", "https://app.example.com")
+        assert _import_assert_prod_secrets(monkeypatch)() is None

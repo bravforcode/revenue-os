@@ -7,6 +7,9 @@ Run from C:\revenue_os:
 Routers are imported through the graxia path shim so their internal relative
 imports (`from ..db import get_db`) resolve exactly like they do under pytest.
 """
+import base64
+import os
+
 from dotenv import load_dotenv
 
 load_dotenv()  # must run before any module reads DATABASE_URL / APP_ENV
@@ -46,14 +49,57 @@ from graxia.packages.revenue_os.api.websocket import stats_router as ws_stats_ro
 from graxia.services.revenue_os_api.routers.checkout import router as checkout_router  # noqa: E402
 
 
+def assert_prod_secrets() -> None:
+    """Fail-closed startup gate: refuse a production boot on placeholder secrets.
+
+    No-op unless APP_ENV=production. In production raises RuntimeError
+    listing every offending setting:
+      - JWT_SECRET (canonical; the name the auth service reads),
+        if shorter than 32 bytes;
+      - ENCRYPTION_KEY (whitespace-stripped) not a 44-char base64 of 32 bytes;
+      - STRIPE_SECRET_KEY missing or still a test key (sk_test_...);
+      - CORS_ORIGINS containing a wildcard.
+    """
+    if os.getenv("APP_ENV") != "production":
+        return None
+    errs: list[str] = []
+    jwt_secret = os.getenv("JWT_SECRET", "")
+    if len(jwt_secret.encode("utf-8")) < 32:
+        errs.append("JWT_SECRET must be 32+ bytes in production")
+    ek = os.getenv("ENCRYPTION_KEY", "").strip()
+    if len(ek) != 44:
+        errs.append("ENCRYPTION_KEY must be 32-byte base64 (44 chars) in production")
+    else:
+
+
+        try:
+            if len(base64.b64decode(ek, validate=True)) != 32:
+                errs.append("ENCRYPTION_KEY must decode to 32 bytes in production")
+        except Exception:
+            errs.append("ENCRYPTION_KEY must be valid base64 in production")
+    _stripe_secret = os.getenv("STRIPE_SECRET_KEY", "")
+    if not _stripe_secret or _stripe_secret.startswith("sk_test_"):
+        errs.append("STRIPE_SECRET_KEY is still a test key in production")
+    if "*" in os.getenv("CORS_ORIGINS", ""):
+        errs.append("CORS_ORIGINS must not contain * in production")
+    if errs:
+        raise RuntimeError("prod secrets invalid: " + "; ".join(errs))
+    return None
+
+
 def create_app() -> FastAPI:
+    assert_prod_secrets()
     app = FastAPI(title="Revenue OS", version="11.0.0")
 
     # ── CORS (must be added first — Starlette processes middlewares in reverse order) ──
     from fastapi.middleware.cors import CORSMiddleware
+    if os.getenv("APP_ENV") == "production":
+        allow_origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()]
+    else:
+        allow_origins = ["http://localhost:3000", "http://localhost:3001"]
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://localhost:3000", "http://localhost:3001"],
+        allow_origins=allow_origins,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
