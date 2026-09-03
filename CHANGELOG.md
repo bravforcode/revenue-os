@@ -11,6 +11,10 @@ adapted for a phases-as-features project.
 
 ## [Released] — v1.1.0-phase7-plus (2026-09-02)
 
+Phase 7+ production hardening: fail-closed secrets gate, Stripe webhook
+idempotency, multi-worker kill switch + denylist via Redis, 3-tier
+pricing, onboarding/dunning email sequences, `/ready` audit-chain gate.
+
 Tag: `v1.1.0-phase7-plus` (commit `a144991`).
 
 Phase 7+ extension of v1.0-sea-complete: Celery bind + multi-leg

@@ -374,6 +374,59 @@ emits a structured warning on every request.
 
 ---
 
+## Launch runbook (Phase 7+ → v1.1.0)
+
+Full ICP + pricing + sequence: `.agents/product-marketing-context.md`.
+
+### Day 0 — readiness
+
+1. Run all production checks in this file's pre-flight section.
+2. `GET /ready` must return 200 (audit chain + DB + Redis + env all healthy).
+3. Confirm tags: `v1.0-sea-complete` (fallback), `v1.1.0-phase7-plus` (live).
+4. Stage gate 2 active: `python -c "from revenue_os.core.sea.stage_gate import get_active; print(get_active())"`.
+
+### Day 1 — waitlist open
+
+1. Pricing page live (`dashboard/src/app/pricing/page.tsx`) reading `GET /api/sea/reports/tiers`.
+2. Waitlist form posts to `POST /api/customers` with `source=waitlist`.
+3. Confirm Resend is wired (`RESEND_API_KEY` set, `from noreply@graxia.ai`).
+
+### Day 2–7 — design partners
+
+1. DM 20 design partners (Thailand + Indonesia, ฿1M+/yr Shopify). Email template in `.agents/`.
+2. 10 free diagnostics for design partners: 1–2 per partner, real data, signed-off `OperationalMode=internal_proof` tenant.
+3. Daily: review `revenue_os_audit_logs` for `diagnostic.completed` events; flag any `kill_switch_active`.
+
+### Day 8 — first paying pilot
+
+1. Convert 5 design partners to `pilot` (฿29k/mo) via Stripe live (the same env-var flip we already validated).
+2. Monitor `PaymentQuotaTracker.channels_used`; expect each pilot to lock 1 channel per quarter (matches 1-channel-per-quarter policy).
+3. Slack/email dunning for any `payment_intent.payment_failed` (Task 5: `EmailService.queue_onboarding_sequence`).
+
+### Day 14 — first 3 case studies
+
+1. After 7 days of pilot: ask for a 30-min case-study call.
+2. 3 published case studies before opening self-serve pilot to the waitlist.
+
+### Day 21 — Product Hunt
+
+1. Post on PH with the highest-margin case study + a 2-min demo video.
+2. Pre-warm social posts (LinkedIn, X), email list, Slack communities.
+3. Throughout the day: respond to every comment within 30 min.
+
+### Post-launch (week 4+)
+
+1. Self-serve diagnostic (existing payment flow at `POST /api/sea/payments/stripe-webhook` + quota).
+2. Sales-assisted pilot: 30-min call gated on the diagnostic report.
+3. Monthly case study (every 1st of the month) + onboarding email sequence (Task 5).
+4. Watch `payment_failed` rate; if > 5%, page on-call and investigate Stripe webhook logs.
+
+### Rollback
+
+If first-3-pilot retention is < 50% at 60 days: kill `pilot` and `retainer` tiers (set env flag `SEA_TIERS_ENABLED=diagnostic`), revert to diagnostic-only motion.     Diagnostic is the lowest-risk entry point.
+
+---
+
 ## Audit chain verification
 
 The audit chain is a SHA-256 hash chain (prev_hash + event_hash per row,
