@@ -114,11 +114,20 @@ _queue_singleton: DiagnosticQueue | None = None
 
 
 def get_queue() -> DiagnosticQueue:
-    """Return the process-local DiagnosticQueue. Phase 4+ replaces with a
-    Redis-backed queue (per KNOWN_DEBT.md)."""
+    """Return the process-local DiagnosticQueue.
+
+    The queue carries a shared Redis client when one is available, so
+    the kill flag (sea:kill) is visible across workers. Without Redis
+    the queue is purely in-memory (dev/tests).
+    """
     global _queue_singleton
     if _queue_singleton is None:
-        _queue_singleton = DiagnosticQueue()
+        try:
+            from revenue_os.core.redis_streams import get_sync_redis_client
+        except ImportError:
+            get_sync_redis_client = None  # type: ignore[assignment]
+        redis_client = get_sync_redis_client() if get_sync_redis_client else None
+        _queue_singleton = DiagnosticQueue(redis=redis_client)
     return _queue_singleton
 
 

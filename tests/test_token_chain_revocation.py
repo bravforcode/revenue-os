@@ -6,7 +6,7 @@ from __future__ import annotations
 import pytest
 from uuid import uuid4
 from unittest.mock import patch, AsyncMock
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from graxia.packages.revenue_os.services.auth_service import (
     create_token_pair, decode_token, revoke_token_jti, is_token_revoked,
@@ -181,3 +181,66 @@ class TestRedisDenylist:
                 expires_at=datetime.now(timezone.utc))
         mock_session.add.assert_called_once()
         mock_session.commit.assert_called_once()
+
+
+class _FakeAsyncRedis:
+    """Minimal async Redis stand-in (get/setex/delete), dict-backed."""
+
+    def __init__(self):
+        self._d = {}
+
+    async def get(self, key):
+        return self._d.get(key)
+
+    async def setex(self, key, ttl, value):
+        self._d[key] = value
+
+    async def delete(self, key):
+        self._d.pop(key, None)
+
+
+class TestDenylistFallback:
+    """In-memory fallback: revoke/check with no Redis and failing DB."""
+
+    @pytest.mark.asyncio
+    async def test_memory_fallback_sticks_without_redis_or_db(self):
+        import graxia.packages.revenue_os.services.auth_service as svc
+        svc._denylist_memory.clear()
+        old_client, old_healthy = svc._redis_client, svc._redis_healthy
+        svc._redis_client, svc._redis_healthy = None, False
+        try:
+            with patch(_DB, side_effect=ConnectionError("db down")):
+                await svc.revoke_token_jti(
+                    jti="mem-jti-1", user_id="u-1", reason="test",
+                    expires_at=datetime.now(timezone.utc) + timedelta(days=1),
+                )
+                assert await svc.is_token_revoked("mem-jti-1") is True
+                assert await svc.is_token_revoked("mem-jti-never") is False
+        finally:
+            svc._redis_client, svc._redis_healthy = old_client, old_healthy
+            svc._denylist_memory.clear()
+
+    @pytest.mark.asyncio
+    async def test_revoked_visible_on_both_module_identities(self):
+        """Shared Redis: revoke via graxia identity, check via both."""
+        import graxia.packages.revenue_os.services.auth_service as gsvc
+        import revenue_os.services.auth_service as rsvc
+        fake = _FakeAsyncRedis()
+        for svc in (gsvc, rsvc):
+            svc._denylist_memory.clear()
+        old = [(s, s._redis_client, s._redis_healthy) for s in (gsvc, rsvc)]
+        try:
+            for svc in (gsvc, rsvc):
+                svc._redis_client, svc._redis_healthy = fake, True
+            with patch(_DB, return_value=_mock_db()):
+                await gsvc.revoke_token_jti(
+                    jti="x-jti-1", user_id="u-1", reason="test",
+                    expires_at=datetime.now(timezone.utc) + timedelta(days=1),
+                )
+            assert await gsvc.is_token_revoked("x-jti-1") is True
+            assert await rsvc.is_token_revoked("x-jti-1") is True
+        finally:
+            for svc, client, healthy in old:
+                svc._redis_client, svc._redis_healthy = client, healthy
+            for svc in (gsvc, rsvc):
+                svc._denylist_memory.clear()

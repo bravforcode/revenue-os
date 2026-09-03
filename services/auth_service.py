@@ -190,6 +190,21 @@ _denylist_logger = _log.getLogger(__name__ + '.denylist')
 _redis_client = None
 _redis_healthy = True
 
+# In-memory denylist fallback: jti -> expiry epoch seconds. Covers the
+# both-down case (no Redis AND no DB): revoke sticks locally and reads
+# hit locally. Per-process only — Redis/DB remain the cross-process
+# truth. Entries are lazily purged on read; also pruned by
+# cleanup_expired_revocations() cadence via normal DB path.
+_denylist_memory: dict[str, float] = {}
+
+
+def _denylist_memory_purge(now: float | None = None) -> None:
+    """Drop expired entries from the in-memory fallback (lazy GC)."""
+    at = now if now is not None else time.time()
+    expired = [j for j, exp in _denylist_memory.items() if exp <= at]
+    for j in expired:
+        _denylist_memory.pop(j, None)
+
 
 async def _get_redis():
     global _redis_client, _redis_healthy
@@ -219,6 +234,10 @@ async def _get_redis():
 
 
 async def is_token_revoked(jti):
+    # Fast path 0: in-memory fallback (both-down case + zero-latency hit).
+    _denylist_memory_purge()
+    if jti and _denylist_memory.get(jti, 0) > time.time():
+        return True
     # Fast path: Redis
     r = await _get_redis()
     if r is not None:
@@ -232,18 +251,24 @@ async def is_token_revoked(jti):
         except Exception:
             pass
 
-    # Slow path: DB
+    # Slow path: DB (graceful degradation: on connectivity failure
+    # fall back to the in-memory result so callers see a bool, never
+    # an exception — api/deps.py already treats False as fail-open).
     from ..models import TokenRevocation
     from ..db import get_db_session
     from datetime import datetime as _dt, timezone as _tz
-    async with get_db_session() as session:
-        result = await session.execute(
-            select(TokenRevocation).where(
-                TokenRevocation.jti == jti,
-                TokenRevocation.expires_at > _dt.now(_tz.utc),
+    try:
+        async with get_db_session() as session:
+            result = await session.execute(
+                select(TokenRevocation).where(
+                    TokenRevocation.jti == jti,
+                    TokenRevocation.expires_at > _dt.now(_tz.utc),
+                )
             )
-        )
-        revoked = result.scalar_one_or_none() is not None
+            revoked = result.scalar_one_or_none() is not None
+    except Exception as exc:
+        _denylist_logger.warning('Denylist DB unavailable: %s', exc)
+        return False
 
     if r is not None:
         try:
@@ -262,9 +287,17 @@ async def revoke_token_jti(jti, user_id=None, reason='logout', expires_at=None):
     if expires_at is None:
         from datetime import timezone as _tz
         expires_at = datetime.now(_tz.utc) + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
-    async with get_db_session() as session:
-        session.add(TokenRevocation(jti=jti, user_id=user_id, reason=reason, expires_at=expires_at))
-        await session.commit()
+    # In-memory fallback first: sticks even when DB+Redis are both down.
+    try:
+        _denylist_memory[jti] = expires_at.timestamp()
+    except Exception:
+        pass
+    try:
+        async with get_db_session() as session:
+            session.add(TokenRevocation(jti=jti, user_id=user_id, reason=reason, expires_at=expires_at))
+            await session.commit()
+    except Exception as exc:
+        _denylist_logger.warning('Denylist DB write failed, memory-only: %s', exc)
 
     r = await _get_redis()
     if r is not None:

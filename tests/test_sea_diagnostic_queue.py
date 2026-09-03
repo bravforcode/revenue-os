@@ -160,3 +160,48 @@ def test_4_diagnostic_events_in_all_events():
     assert "diagnostic.started" in ALL_EVENTS
     assert "diagnostic.completed" in ALL_EVENTS
     assert "diagnostic.failed" in ALL_EVENTS
+
+
+class _FakeRedis:
+    """Minimal sync Redis stand-in (set/delete/exists/get), dict-backed."""
+
+    def __init__(self) -> None:
+        self._d: dict = {}
+
+    def set(self, key, value):
+        self._d[key] = value
+        return True
+
+    def get(self, key):
+        return self._d.get(key)
+
+    def delete(self, key):
+        return self._d.pop(key, None) is not None
+
+    def exists(self, key):
+        return 1 if key in self._d else 0
+
+
+def test_kill_switch_survives_new_process_instance():
+    """arm on q1 is visible to q2 sharing one Redis (multi-worker)."""
+    fake = _FakeRedis()
+    q1 = DiagnosticQueue(redis=fake)
+    q2 = DiagnosticQueue(redis=fake)  # simulates a 2nd worker process
+    assert q2.check_kill() is False
+    q1.arm_kill_switch()
+    assert q2.check_kill() is True
+    assert q2.is_killed is True
+    q2.disarm_kill_switch()
+    assert q1.check_kill() is False
+    assert q1.is_killed is False
+
+
+def test_kill_switch_works_without_redis():
+    """No client attached: pure in-memory parity (dev/tests)."""
+    q = DiagnosticQueue()
+    assert q.check_kill() is False
+    q.arm_kill_switch()
+    assert q.check_kill() is True
+    assert q.is_killed is True
+    q.disarm_kill_switch()
+    assert q.check_kill() is False

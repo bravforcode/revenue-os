@@ -105,22 +105,77 @@ class DiagnosticQueue:
     approved design).
     """
 
-    def __init__(self) -> None:
+    #: Redis key holding the cross-process kill flag: SET on arm, DELETE on
+    #: disarm, EXISTS on check. No TTL — disarm is always explicit. The
+    #: in-memory `_is_killed` flag remains the fallback when no Redis
+    #: client is attached (local dev / tests without Redis).
+    KILL_KEY = "sea:kill"
+
+    def __init__(self, *args, redis=None, **kwargs) -> None:
+        # *args absorbs the legacy positional `DiagnosticQueue(db)` call in
+        # api/sea/payments.py (db is intentionally NOT used as redis).
+        # `redis` accepts any sync client with set/delete/exists/get
+        # (redis-py sync client, test FakeRedis). Async clients and Redis
+        # errors degrade to the in-memory flag — never raise here.
+        self._redis = redis
         self._pending: list[str] = []  # list of ImportBatch.id (as string)
         self._lock = asyncio.Lock()
         self._is_killed: bool = False
         self._recent_margins_pct: list[Decimal] = []  # rolling history for kill check
 
     # ── Kill switch ──────────────────────────────────────────────────────
+    def _redis_write(self, op, *args) -> None:
+        """Best-effort sync Redis write (set/delete). No-op without a sync
+        client; never raises — the in-memory flag is the local truth,
+        Redis is the cross-process broadcast."""
+        client = getattr(self, "_redis", None)
+        if client is None:
+            return
+        try:
+            result = getattr(client, op)(*args)
+            if hasattr(result, "__await__"):  # async client: undriveable here
+                close = getattr(result, "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
+    def _redis_flag(self):
+        """Shared kill flag: True/False from Redis, None = no usable Redis
+        (caller falls back to in-memory)."""
+        client = getattr(self, "_redis", None)
+        if client is None:
+            return None
+        try:
+            if hasattr(client, "exists"):
+                result = client.exists(self.KILL_KEY)
+                if hasattr(result, "__await__"):
+                    return None
+                return bool(result)
+            result = client.get(self.KILL_KEY)
+            if hasattr(result, "__await__"):
+                return None
+            return result is not None
+        except Exception:
+            return None
+
     def arm_kill_switch(self) -> None:
         """Hard stop: subsequent enqueues are refused until disarmed."""
         self._is_killed = True
+        self._redis_write("set", self.KILL_KEY, "1")
 
     def disarm_kill_switch(self) -> None:
         self._is_killed = False
+        self._redis_write("delete", self.KILL_KEY)
 
     @property
     def is_killed(self) -> bool:
+        flag = self._redis_flag()
+        if flag is not None:
+            return flag
         return self._is_killed
 
     def record_margin(self, margin_pct: Decimal) -> None:
@@ -133,7 +188,10 @@ class DiagnosticQueue:
             self._recent_margins_pct = self._recent_margins_pct[-10:]
 
     def check_kill(self) -> bool:
-        """True iff the recent margin history triggers a hard stop."""
+        """True iff the manual kill flag (Redis-shared) or margin policy triggers a hard stop."""
+        # Manual flag (Redis-shared when attached) OR margin policy.
+        if self.is_killed:
+            return True
         return kill_switch_active(self._recent_margins_pct)
 
     # ── Enqueue ──────────────────────────────────────────────────────────
@@ -164,7 +222,7 @@ class DiagnosticQueue:
         key = _batch_key(tenant_id, source_system, external_order_key, rows)
 
         async with self._lock:
-            if self._is_killed or self.check_kill():
+            if self.check_kill():
                 await record_audit(
                     db,
                     event_type=DIAGNOSTIC_FAILED,

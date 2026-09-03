@@ -267,6 +267,19 @@ def _reset_sea_singletons(monkeypatch):
     except (ImportError, AttributeError):
         pass
 
+    # 5. Prod hardening: in-memory denylist fallback must not leak
+    # between tests (both module identities).
+    try:
+        from revenue_os.services import auth_service as _as_canon
+        _as_canon._denylist_memory.clear()
+    except (ImportError, AttributeError):
+        pass
+    try:
+        from graxia.packages.revenue_os.services import auth_service as _as_shim
+        _as_shim._denylist_memory.clear()
+    except (ImportError, AttributeError):
+        pass
+
     yield
     # No teardown reset — the autouse re-runs on the next test.
 

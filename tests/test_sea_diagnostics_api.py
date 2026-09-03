@@ -83,6 +83,48 @@ def test_get_queue_singleton():
     assert gq1() is gq2()
 
 
+def test_get_queue_attaches_redis_client_when_available(monkeypatch):
+    """get_queue() wires the shared Redis client into the queue."""
+    import revenue_os.api.sea.diagnostics as api_mod
+    from revenue_os.core import redis_streams
+
+    fake = object()
+    monkeypatch.setattr(redis_streams, "get_sync_redis_client", lambda: fake)
+    api_mod._queue_singleton = None
+    try:
+        q = api_mod.get_queue()
+        assert q._redis is fake
+    finally:
+        api_mod._queue_singleton = None
+
+
+def test_get_queue_degrades_without_redis(monkeypatch):
+    """No Redis client: queue is purely in-memory (dev/tests)."""
+    import revenue_os.api.sea.diagnostics as api_mod
+    from revenue_os.core import redis_streams
+
+    monkeypatch.setattr(redis_streams, "get_sync_redis_client", lambda: None)
+    api_mod._queue_singleton = None
+    try:
+        q = api_mod.get_queue()
+        assert q._redis is None
+        assert q.check_kill() is False
+    finally:
+        api_mod._queue_singleton = None
+
+
+def test_get_sync_redis_client_returns_none_without_url(monkeypatch):
+    """No REDIS_URL: factory returns None (never raises)."""
+    from revenue_os.core import redis_streams
+
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    redis_streams.reset_sync_redis_client()
+    try:
+        assert redis_streams.get_sync_redis_client() is None
+    finally:
+        redis_streams.reset_sync_redis_client()
+
+
 # ── Async DB tests ────────────────────────────────────────────────────────
 
 
