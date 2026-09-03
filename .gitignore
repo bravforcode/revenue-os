@@ -25,6 +25,7 @@ dashboard/package-lock.json
 
 # Local agent worktrees + research state (not part of the codebase)
 .freebuff/
+.worktrees/
 # Backup tarballs (local recovery only; not version-controlled)
 backup/*.zip
 backup/*.tar.gz
