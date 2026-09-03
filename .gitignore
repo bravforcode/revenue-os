@@ -30,3 +30,5 @@ backup/*.zip
 backup/*.tar.gz
 # Output logs from scratch / ad-hoc scripts
 *.log
+# Local Postgres cluster (private test cluster on port 5433; not version-controlled)
+.pg-data/
