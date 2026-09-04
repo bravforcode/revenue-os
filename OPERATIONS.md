@@ -10,6 +10,7 @@ first to understand the moving parts, then come back to the runbook.
 ---
 
 ## Table of contents
+- [Deploy day checklist](#deploy-day-checklist)
 - [Architecture](#architecture)
 - [Environment variables](#environment-variables)
 - [Local development](#local-development)
@@ -19,6 +20,157 @@ first to understand the moving parts, then come back to the runbook.
 - [Common failure modes](#common-failure-modes)
 - [Audit chain verification](#audit-chain-verification)
 - [On-call checklist](#on-call-checklist)
+
+---
+
+## Deploy day checklist
+
+Total elapsed time: ~30 min (5 min DBA, 5 min operator, 15 min smoke tests,
+5 min traffic switch). All commands are copy-paste; the only required
+inputs are real secrets and your prod DB hostname.
+
+### Step 0 — Tag and artifacts (operator, 1 min)
+
+```bash
+# Tag is already cut at v1.2.0-production-to-money. Pin the image
+# you build to the exact commit:
+git -C C:\revenue_os\.worktrees\revenue_os rev-parse HEAD
+# (record the SHA in your deploy log)
+```
+
+### Step 1 — DBA: provision readonly role (5 min)
+
+Requires Docker on the DBA workstation. Runs the role-creation SQL +
+the SELECT-only verification in one shot. Idempotent.
+
+```bash
+cd C:\revenue_os\.worktrees\revenue_os
+docker compose up -d postgres       # if not already running
+
+# Generate a strong password and run provision + verify
+export READONLY_ROLE_PASSWORD="$(openssl rand -hex 24)"
+export PGHOST=db.graxia.ai
+export PGPORT=5432
+export PGUSER=admin
+export PGPASSWORD=<admin_password_from_secrets_manager>
+export PGDATABASE=revenue_os
+
+bash scripts/provision_readonly_docker.sh
+```
+
+The script prints the `DATABASE_READONLY_URL` connection string at the
+end. **Copy it into your prod secrets manager and trigger a deploy so
+the API picks it up.** Confirm:
+
+```bash
+docker exec -it $(docker compose ps -q postgres) \
+  psql -U revenue_os_readonly -d revenue_os \
+  -c "SELECT 1;"               # should succeed
+docker exec -it $(docker compose ps -q postgres) \
+  psql -U revenue_os_readonly -d revenue_os \
+  -c "DELETE FROM revenue_os_orders;"   # should fail with permission denied
+```
+
+### Step 2 — Operator: set production secrets (1 min)
+
+In your secrets manager (AWS SSM / GCP Secret Manager / Vault), set
+exactly these keys. Do NOT set `JWT_SECRET_KEY` — the canonical name
+is `JWT_SECRET`.
+
+```
+APP_ENV=production
+
+# Auth (32+ bytes random; base64 of 32 random bytes for the encryption key)
+JWT_SECRET=<openssl rand -hex 32>
+ENCRYPTION_KEY=<python -c "import base64,os; print(base64.b64encode(os.urandom(32)).decode())">
+
+# Stripe (live mode)
+STRIPE_SECRET_KEY=sk_live_xxx
+STRIPE_WEBHOOK_SECRET=whsec_live_xxx   # from Stripe Dashboard -> Webhooks
+
+# CORS (allowlist, comma-separated, NO wildcard)
+CORS_ORIGINS=https://app.graxia.ai,https://graxia.ai
+
+# Database (full role for writes; readonly URL from Step 1)
+DATABASE_URL=postgresql+asyncpg://graxia:***@db.graxia.ai:5432/revenue_os
+DATABASE_READONLY_URL=postgresql+asyncpg://revenue_os_readonly:***@db.graxia.ai:5432/revenue_os
+
+# Redis
+REDIS_URL=redis://redis.graxia.ai:6379/0
+
+# Email
+RESEND_API_KEY=re_xxx
+
+# Optional but recommended
+ANTHROPIC_API_KEY=sk-ant-xxx
+SHOPIFY_API_KEY=xxx
+SHOPIFY_API_SECRET=xxx
+VAULT_ADDR=https://vault.graxia.ai
+VAULT_TOKEN=hvs.xxx
+```
+
+Then redeploy the API + worker. The `assert_prod_secrets()` gate in
+`api/main.py:create_app()` will hard-fail the boot if any of the above
+is missing or a placeholder — that's by design.
+
+### Step 3 — Operator: post-deploy verification (1 min)
+
+Runs the same 5 readiness checks the Kubernetes readinessProbe uses,
+but as a CLI you can paste into a deploy script. Exit 0 = green.
+
+```bash
+# In the same shell as Step 2 (secrets still in env):
+uv run --project C:\revenue_os\.worktrees\revenue_os \
+  python C:\revenue_os\.worktrees\revenue_os\scripts\verify_deploy.py \
+  https://api.graxia.ai
+```
+
+Expected output (every line is a JSON record for log aggregators):
+
+```
+{"ts":"...","check":"start","ok":true,"detail":"verifying https://api.graxia.ai"}
+{"ts":"...","check":"secrets_gate","ok":true,"detail":"all prod secrets present + non-placeholder"}
+{"ts":"...","check":"liveness","ok":true,"detail":"HTTP 200","url":".../health"}
+{"ts":"...","check":"ready","ok":true,"detail":"all 5 sub-checks healthy","url":".../ready","checks":{...}}
+{"ts":"...","check":"tiers","ok":true,"detail":"tiers: diagnostic, pilot, retainer","url":".../api/sea/reports/tiers"}
+{"ts":"...","check":"alembic","ok":true,"detail":"current=... head=[...]","current":"...","heads":["..."]}
+{"ts":"...","check":"summary","ok":true,"detail":"all 6 checks passed"}
+```
+
+If any check fails, the script exits 1 and prints which. Common
+failures and fixes:
+
+| Failure | Fix |
+| --- | --- |
+| `secrets_gate: JWT_SECRET must be 32+ bytes` | regenerate with `openssl rand -hex 32` |
+| `ready: redis unhealthy` | confirm `REDIS_URL` is reachable from the API host |
+| `ready: alembic behind head` | run `alembic upgrade head` against `DATABASE_URL` |
+| `tiers: expected >=3 tiers, got 0` | confirm the API is on `v1.2.0-production-to-money` |
+
+### Step 4 — Smoke test the money path (2 min)
+
+```bash
+# Public pricing — must return 3 tiers
+curl -fsS https://api.graxia.ai/api/sea/reports/tiers | python -m json.tool
+
+# Stripe webhook signature (mock-mode test from a CI shell with a real
+# STRIPE_WEBHOOK_SECRET in env): see tests/test_sea_stripe_webhook.py
+# for the signed POST payload shape.
+
+# Dunning wire (manual): post a fake invoice.payment_failed event
+# to the general webhook and confirm a row appears in
+# revenue_os_email_outbox with email_key LIKE 'payment_failed_%'.
+```
+
+### Step 5 — Switch traffic
+
+Update your load balancer / DNS to point at the new API pods. Watch
+`/ready` and the audit chain verify count in your dashboard for the
+first 10 minutes. If `kill_switch_active` shows up in any event
+metadata, the operator halts and the runbook's [Rollback](#rollback-procedures)
+section applies.
+
+---
 
 ---
 
