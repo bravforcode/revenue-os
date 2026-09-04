@@ -157,8 +157,88 @@ class WebhookProcessor:
         invoice: Dict[str, Any],
         db: AsyncSession
     ) -> None:
-        """Log failed payment (dunning email hook point)."""
-        pass
+        """Phase 7+ dunning hook: queue a payment_failed email idempotently.
+
+        Stripe sends `invoice.payment_failed` (and `payment_intent.payment_failed`
+        in the connect surface) for each retry attempt. We dedupe per
+        (invoice_id OR payment_intent) per day so a customer with 4 retry
+        attempts on the same day still gets exactly one dunning email. The
+        email_key `f"payment_failed_{invoice_or_pi}_{YYYYMMDD}"` flows through
+        EmailService.queue_onboarding_sequence's existing dedupe path.
+
+        Best-effort: never block the webhook. Failures are logged with
+        structlog and swallowed so a Resend outage doesn't 5xx the
+        Stripe retry storm.
+        """
+        import structlog
+
+        from .email_service import EmailService
+
+        logger = structlog.get_logger()
+        invoice_id = invoice.get("id") or ""
+        # Try multiple field names: top-level payment_intent, lines[].payment_intent
+        payment_intent = (
+            invoice.get("payment_intent")
+            or (invoice.get("lines", {}).get("data", [{}])[0].get("payment_intent"))
+            or ""
+        )
+        dedupe_key = invoice_id or payment_intent
+        customer_email = (
+            invoice.get("customer_email")
+            or (invoice.get("customer_details") or {}).get("email")
+            or ""
+        )
+        amount_due_cents = int(invoice.get("amount_due", 0) or 0)
+        currency = (invoice.get("currency") or "USD").upper()
+        attempt_count = int(invoice.get("attempt_count", 1) or 1)
+        next_attempt = invoice.get("next_payment_attempt")
+
+        if not dedupe_key or not customer_email:
+            logger.info(
+                "payment_failed_dunning_skipped",
+                reason="missing invoice_id/payment_intent or customer_email",
+                has_invoice_id=bool(invoice_id),
+                has_payment_intent=bool(payment_intent),
+                has_customer_email=bool(customer_email),
+            )
+            return None
+
+        subject = "Action required: your Graxia payment didn't go through"
+        body = (
+            f"Hi,\n\n"
+            f"Our records show your most recent payment for "
+            f"{currency} {amount_due_cents / 100:.2f} did not complete "
+            f"(attempt #{attempt_count}).\n\n"
+            f"Stripe will retry automatically"
+            + (f" on {next_attempt}" if next_attempt else " within 24 hours")
+            + f". To avoid losing access, please update your card at the "
+            f"billing portal: https://app.graxia.ai/billing\n\n"
+            f"Reply to this email if you need a hand.\n\n"
+            f"The Graxia team"
+        )
+        try:
+            await EmailService.queue_onboarding_sequence(
+                db,
+                tenant_id=dedupe_key,
+                email=customer_email,
+                kind="payment_failed",
+                subject=subject,
+                body=body,
+            )
+            logger.info(
+                "payment_failed_dunning_queued",
+                invoice_id=invoice_id,
+                payment_intent=payment_intent,
+                attempt=attempt_count,
+            )
+        except Exception as exc:  # best-effort; never block the webhook
+            logger.warning(
+                "payment_failed_dunning_queue_failed",
+                error=str(exc),
+                invoice_id=invoice_id,
+                payment_intent=payment_intent,
+            )
+        return None
 
     @classmethod
     async def process_stripe_refund(

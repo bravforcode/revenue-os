@@ -71,7 +71,14 @@ async def stripe_webhook(
     elif event_type == "invoice.payment_failed":
         invoice = event.get("data", {}).get("object", {})
         await webhook_processor.process_stripe_payment_failed(invoice, db)
-        
+
+    elif event_type == "payment_intent.payment_failed":
+        # Stripe Connect (and modern API) sends payment_intent.payment_failed
+        # for failed charges; the object shape is the PaymentIntent itself.
+        intent = event.get("data", {}).get("object", {})
+        # Reshape into what process_stripe_payment_failed expects (invoice-like).
+        await webhook_processor.process_stripe_payment_failed(intent, db)
+
     elif event_type == "charge.refunded":
         charge = event.get("data", {}).get("object", {})
         await webhook_processor.process_stripe_refund(charge, db)

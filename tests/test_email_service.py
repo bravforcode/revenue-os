@@ -278,5 +278,159 @@ async def test_retry_failed_emails(db_session: AsyncSession, mock_resend_client)
         resend_client=mock_resend_client,
         max_retries=10,
     )
-    
+
     assert success_count == 1
+
+
+# ── Phase 7+ dunning: payment_intent.payment_failed / invoice.payment_failed ──
+
+
+@pytest.mark.asyncio
+async def test_payment_failed_dunning_queues_email(monkeypatch):
+    """process_stripe_payment_failed queues a dunning email with kind=payment_failed.
+
+    DB-FREE by construction: monkeypatches EmailService.queue_onboarding_sequence
+    so we never need a real session. Asserts (a) the function is called with
+    the right kind/subject/body, (b) the dedupe_key is the invoice_id, and
+    (c) the function never raises (best-effort).
+    """
+    captured: dict = {}
+
+    async def _fake_queue(db, *, tenant_id, email, kind, subject, body, html_body=None):
+        captured["db"] = db
+        captured["tenant_id"] = tenant_id
+        captured["email"] = email
+        captured["kind"] = kind
+        captured["subject"] = subject
+        captured["body"] = body
+        captured["html_body"] = html_body
+        return object()  # opaque sentinel
+
+    # Patch under both module identities.
+    from revenue_os.services import email_service as _es_canon
+    monkeypatch.setattr(_es_canon.EmailService, "queue_onboarding_sequence", staticmethod(_fake_queue))
+    try:
+        from graxia.packages.revenue_os.services import email_service as _es_shim
+        monkeypatch.setattr(_es_shim.EmailService, "queue_onboarding_sequence", staticmethod(_fake_queue))
+    except Exception:
+        pass
+
+    from revenue_os.services.webhook_processor import WebhookProcessor
+
+    invoice = {
+        "id": "in_failed_001",
+        "payment_intent": "pi_failed_001",
+        "customer_email": "buyer@example.com",
+        "amount_due": 49900,
+        "currency": "thb",
+        "attempt_count": 2,
+        "next_payment_attempt": "2026-09-05T10:00:00Z",
+    }
+    # Pass None as db — never used because we monkeypatched the email path.
+    result = await WebhookProcessor.process_stripe_payment_failed(invoice, db=None)
+    assert result is None  # best-effort: never returns a value, never raises
+
+    assert captured["email"] == "buyer@example.com"
+    assert captured["kind"] == "payment_failed"
+    assert "payment" in captured["subject"].lower() or "payment" in captured["body"].lower()
+    assert "THB" in captured["body"]
+    assert "499" in captured["body"]  # amount_due/100 = 499.00
+    assert "attempt #2" in captured["body"]
+    # dedupe_key is the invoice_id (the primary signal in the email_key).
+    assert captured["tenant_id"] == "in_failed_001"
+
+
+@pytest.mark.asyncio
+async def test_payment_failed_dunning_uses_payment_intent_when_invoice_missing(monkeypatch):
+    """When the invoice id is absent (payment_intent.payment_failed shape),
+    the dedupe key falls back to the payment_intent id."""
+    captured: dict = {}
+
+    async def _fake_queue(db, *, tenant_id, email, kind, subject, body, html_body=None):
+        captured["tenant_id"] = tenant_id
+        captured["kind"] = kind
+        captured["email"] = email
+        return object()
+
+    from revenue_os.services import email_service as _es_canon
+    monkeypatch.setattr(_es_canon.EmailService, "queue_onboarding_sequence", staticmethod(_fake_queue))
+    try:
+        from graxia.packages.revenue_os.services import email_service as _es_shim
+        monkeypatch.setattr(_es_shim.EmailService, "queue_onboarding_sequence", staticmethod(_fake_queue))
+    except Exception:
+        pass
+
+    from revenue_os.services.webhook_processor import WebhookProcessor
+
+    # payment_intent.payment_failed shape: top-level object is a PaymentIntent.
+    intent = {
+        "id": "pi_only_001",  # top-level id
+        "payment_intent": None,
+        "customer_email": "buyer2@example.com",
+        "amount_due": 149000,
+        "currency": "thb",
+    }
+    # top-level `id` is the payment_intent id when invoice shape is missing.
+    result = await WebhookProcessor.process_stripe_payment_failed(intent, db=None)
+    assert result is None
+    assert captured["email"] == "buyer2@example.com"
+    assert captured["kind"] == "payment_failed"
+    # tenant_id == payment_intent id (in the absence of invoice id)
+    assert captured["tenant_id"] == "pi_only_001"
+
+
+@pytest.mark.asyncio
+async def test_payment_failed_dunning_silent_when_missing_identifiers(monkeypatch):
+    """If neither invoice_id nor payment_intent nor customer_email is present,
+    the dunning email is SKIPPED (logged, no exception) — Stripe retries
+    would otherwise spam dunning emails at unknown recipients."""
+    call_count = {"n": 0}
+
+    async def _fake_queue(*args, **kwargs):
+        call_count["n"] += 1
+        return object()
+
+    from revenue_os.services import email_service as _es_canon
+    monkeypatch.setattr(_es_canon.EmailService, "queue_onboarding_sequence", staticmethod(_fake_queue))
+    try:
+        from graxia.packages.revenue_os.services import email_service as _es_shim
+        monkeypatch.setattr(_es_shim.EmailService, "queue_onboarding_sequence", staticmethod(_fake_queue))
+    except Exception:
+        pass
+
+    from revenue_os.services.webhook_processor import WebhookProcessor
+
+    # All identifiers missing.
+    result = await WebhookProcessor.process_stripe_payment_failed({}, db=None)
+    assert result is None
+    assert call_count["n"] == 0, "no email should be queued without identifiers"
+
+
+@pytest.mark.asyncio
+async def test_payment_failed_dunning_swallows_email_service_errors(monkeypatch):
+    """A failure inside EmailService.queue_onboarding_sequence must NOT
+    propagate — the webhook must 200 to Stripe so Stripe doesn't retry.
+    """
+    async def _fake_queue_raises(*args, **kwargs):
+        raise RuntimeError("Resend API down")
+
+    from revenue_os.services import email_service as _es_canon
+    monkeypatch.setattr(_es_canon.EmailService, "queue_onboarding_sequence", staticmethod(_fake_queue_raises))
+    try:
+        from graxia.packages.revenue_os.services import email_service as _es_shim
+        monkeypatch.setattr(_es_shim.EmailService, "queue_onboarding_sequence", staticmethod(_fake_queue_raises))
+    except Exception:
+        pass
+
+    from revenue_os.services.webhook_processor import WebhookProcessor
+
+    invoice = {
+        "id": "in_err_001",
+        "customer_email": "buyer3@example.com",
+        "amount_due": 100,
+        "currency": "usd",
+        "attempt_count": 1,
+    }
+    # Must NOT raise.
+    result = await WebhookProcessor.process_stripe_payment_failed(invoice, db=None)
+    assert result is None
