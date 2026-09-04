@@ -9,7 +9,63 @@ adapted for a phases-as-features project.
 
 ---
 
-## [Released] — v1.1.0-phase7-plus (2026-09-02)
+## [Released] — v1.2.0-production-to-money (2026-09-04)
+
+Phase 7+ production hardening: fail-closed secrets gate, Stripe webhook
+idempotency, multi-worker kill switch + denylist via Redis, 3-tier
+pricing, onboarding/dunning email sequences, `/ready` audit-chain gate,
+launch artifacts (ICP + runbook).
+
+Tag: `v1.2.0-production-to-money` (commit `fe93d36`).
+
+Follow-up patch: 4 commits past the tag (commits `9056449`..`1066be6`):
+Docker wrapper for the DBA readonly role, DiagnosticQueue.enqueue call
+site fix, dunning email wire, verify_deploy.py harness, deploy-day
+runbook. Tag re-annotated post-patch; SHA on tag unchanged.
+
+### Added
+- **`scripts/provision_readonly_docker.sh`** — one-command DBA task to
+  provision the readonly role. Runs `provision_readonly_role.sh` +
+  `verify_readonly_role.sh` inside a `postgres:16` container; prints
+  the `DATABASE_READONLY_URL` to set in prod.
+- **`scripts/verify_deploy.py`** — post-deploy verification harness.
+  Runs the same 5 readiness checks the K8s readinessProbe uses
+  (secrets_gate, /health, /ready, /api/sea/reports/tiers, alembic
+  current==head) as a CLI. Exit 0 = green, exit 1 = red, single-line
+  JSON per check for log aggregators. Stdlib only.
+- **Dunning email wire** (`services/webhook_processor.py:
+  process_stripe_payment_failed`): queues a `payment_failed` email
+  via `EmailService.queue_onboarding_sequence`. Dedupe per
+  (invoice_id|payment_intent) per day. Both `invoice.payment_failed`
+  and `payment_intent.payment_failed` events route here.
+- **Deploy day checklist** (`OPERATIONS.md`): copy-paste runbook that
+  ties the DBA task, secrets gate, verify_deploy.py, and smoke tests
+  into a single ordered 30-min procedure.
+
+### Fixed (post-tag follow-ups)
+- **`api/sea/payments.py:206` DiagnosticQueue.enqueue signature
+  mismatch** — the call used `channel=channel` and was missing
+  `rows=proof_row`; the real signature is `enqueue(self, db, *,
+  tenant_id, source_system, external_order_key, rows, requester)`.
+  The pre-existing `__init__(*args, redis=None, **kwargs)` silently
+  absorbed the `db` positional, masking the bug. After the fix the
+  diagnostic actually fires post-Stripe-payment (the legacy path
+  always returned `batch_id=None`).
+- **`payment_failed` dunning**: the general `/api/webhooks/stripe`
+  endpoint now also handles `payment_intent.payment_failed` (was
+  Stripe Connect + modern API gap).
+
+### Tests
+- `tests/test_production_verification.py::TestDeployVerifySecretsGate`
+  (3 tests), `TestDeployVerifyEmitsStructuredJson` (7 tests),
+  `TestDeployVerifyHarnessExitCodes` (3 tests).
+- `tests/test_sea_stripe_webhook.py::test_enqueue_call_site_signature`
+  (static regex on source) + `test_enqueue_receives_correct_kwargs`
+  (dynamic ASGI dispatch, DB-free).
+- `tests/test_email_service.py::test_payment_failed_dunning_*` (4
+  tests, DB-free via monkeypatched EmailService).
+
+---
 
 Phase 7+ production hardening: fail-closed secrets gate, Stripe webhook
 idempotency, multi-worker kill switch + denylist via Redis, 3-tier
