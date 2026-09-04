@@ -200,28 +200,48 @@ async def stripe_webhook(
     # (Session already claimed above; the claim doubles as the
     # seen-marker, so no separate mark call is needed.)
 
-    # Mock-mode enqueue: use DiagnosticQueue when present, else no-op.
+    # DiagnosticQueue.enqueue: signature is enqueue(self, db, *, tenant_id,
+    # source_system, external_order_key, rows, schema_version="v1",
+    # requester="system"). The channel is preserved as source_system so the
+    # downstream worker can decide which import adapter to invoke; rows is a
+    # single-row payload carrying the Stripe session metadata (this is the
+    # proof-to-profit surface, not a real order import).
+    # Note: DiagnosticQueue() takes no db; the session is passed to .enqueue
+    # as the second positional arg (same pattern as api/sea/diagnostics.py).
     batch_id: str | None = None
     enqueue_error: str | None = None
+    proof_row: list[dict] = [
+        {
+            "channel": channel,
+            "amount_minor": event.amount_minor,
+            "currency": event.currency,
+            "paid_at": event.paid_at.isoformat(),
+            "stripe_session_id": event.stripe_session_id,
+        }
+    ]
     try:
         from revenue_os.services.sea.diagnostic_queue import (
             DiagnosticQueue,
             EnqueueResult,
         )
-        result: EnqueueResult = await DiagnosticQueue(db).enqueue(
+        result: EnqueueResult = await DiagnosticQueue().enqueue(
+            db,
             tenant_id=tenant_id,
-            channel=channel,
+            source_system=channel,
             external_order_key=event.stripe_session_id,
+            rows=proof_row,
+            requester="stripe_webhook",
         )
         batch_id = result.batch_id
     except ImportError:
         # diagnostic_queue unavailable in this execution context; skip.
         batch_id = None
     except Exception as exc:
-        # DiagnosticQueue exists but the enqueue failed (e.g. kill switch).
-        # Release the claim so a manual re-POST can re-attempt instead of
-        # hitting already_processed; surface the failure in reason.
-        # We still ack Stripe; the diagnostic flow can be retried manually.
+        # DiagnosticQueue exists but the enqueue failed (e.g. kill switch,
+        # kill_policy, IdempotencyCollision). Release the claim so a manual
+        # re-POST can re-attempt instead of hitting already_processed;
+        # surface the failure in reason. We still ack Stripe; the
+        # diagnostic flow can be retried manually.
         if session_id:
             quota.unclaim_session(session_id)
         batch_id = None

@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 import time
 
 import pytest
@@ -410,3 +411,180 @@ async def test_replay_same_session_id_is_idempotent(monkeypatch):
     )
     assert _active_tracker().channels_used(tenant_id) == {"shopify"}
     assert calls["n"] == 1
+
+
+# ── Regression: payments.py:206 enqueue signature MUST match DiagnosticQueue ──
+# Pre-existing bug: payments.py called enqueue(tenant_id, channel=..., rows=...)
+# when the real signature is enqueue(self, db, *, tenant_id, source_system=...,
+# external_order_key=..., rows=...). The mismatched kwargs caused silent
+# TypeError → batch_id=None → diagnostic never fired. This test exercises the
+# call site directly and asserts the kwargs are correct.
+
+
+def test_enqueue_call_site_signature():
+    """Static + dynamic assertion: the call site passes the contract kwargs.
+
+    Pure introspection — no DB, no FastAPI, no Stripe. Reads the source
+    of stripe_webhook and asserts (a) the old bad kwarg `channel=channel`
+    is gone and (b) the new kwargs source_system + rows + requester are
+    present in the DiagnosticQueue.enqueue call block.
+    """
+    import inspect
+
+    from revenue_os.api.sea.payments import stripe_webhook
+
+    src = inspect.getsource(stripe_webhook)
+    # (a) The old bad call is gone (channel=channel as a kwarg, not in a dict literal).
+    bad = re.search(
+        r"\.enqueue\([^)]*?channel\s*=\s*channel[^)]*?\)", src, re.S
+    )
+    assert bad is None, f"old bad enqueue kwarg `channel=channel` still present: {bad.group(0) if bad else ''}"
+    # (b) The correct kwargs are present in the enqueue call block.
+    import re as _re
+
+    m = _re.search(r"\.enqueue\(([^)]+)\)", src, _re.S)
+    assert m is not None, "no DiagnosticQueue.enqueue call found in stripe_webhook"
+    block = m.group(1)
+    # The db is passed as the 2nd positional arg (right after self).
+    assert block.lstrip().startswith("db,"), (
+        f"expected `db,` as the 2nd positional arg in enqueue; got {block[:60]!r}"
+    )
+    assert "tenant_id=tenant_id" in block
+    assert "source_system=channel" in block
+    assert "external_order_key=event.stripe_session_id" in block
+    assert "rows=proof_row" in block
+    assert 'requester="stripe_webhook"' in block
+
+
+@pytest.mark.anyio
+async def test_enqueue_receives_correct_kwargs(monkeypatch):
+    """Dynamic assertion: fake DiagnosticQueue captures kwargs from the
+    real call site. DB-free (dummy get_db override; no row inserted).
+    """
+    from httpx import ASGITransport, AsyncClient
+
+    real_secret = "whsec_real_test_123"
+    monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", real_secret)
+
+    # Reset both tracker identities (test pattern from test_replay_...).
+    from revenue_os.api.sea.payments import get_quota_tracker as _canon_get_tracker
+
+    _canon_get_tracker().reset()
+    try:
+        from graxia.packages.revenue_os.api.sea.payments import (
+            get_quota_tracker as _shim_get_tracker,
+        )
+
+        _shim_get_tracker().reset()
+    except Exception:
+        _shim_get_tracker = None
+    tenant_id = "t-kwargs-assert"
+    session_id = "cs_kwargs_assert_001"
+    try:
+        _canon_get_tracker().reset(tenant_id=tenant_id)
+    except Exception:
+        pass
+    if _shim_get_tracker is not None:
+        try:
+            _shim_get_tracker().reset(tenant_id=tenant_id)
+        except Exception:
+            pass
+
+    from api.main import create_app as _create_app
+
+    app = _create_app()
+
+    async def _dummy_get_db():
+        yield None
+
+    for _mod_path in (
+        "revenue_os.db",
+        "graxia.packages.revenue_os.db",
+    ):
+        try:
+            _mod = __import__(_mod_path, fromlist=["get_db"])
+            app.dependency_overrides[_mod.get_db] = _dummy_get_db
+        except Exception:
+            continue
+    try:
+        import revenue_os.api.sea.payments as _pay_canon
+        app.dependency_overrides[_pay_canon.get_db] = _dummy_get_db
+    except Exception:
+        pass
+    try:
+        import graxia.packages.revenue_os.api.sea.payments as _pay_shim
+        app.dependency_overrides[_pay_shim.get_db] = _dummy_get_db
+    except Exception:
+        pass
+
+    captured = {"kwargs": None, "n": 0}
+    from revenue_os.services.sea.diagnostic_queue import EnqueueResult
+
+    async def _fake_enqueue(self, db, *args, **kwargs):
+        captured["n"] += 1
+        captured["kwargs"] = dict(kwargs)
+        return EnqueueResult(
+            accepted=True,
+            batch_id="batch_kwargs_assert",
+            idempotency_key="test-key",
+            reason="enqueued",
+            duplicate=False,
+        )
+
+    def _fake_init(self, db=None, *args, **kwargs):
+        self._pending = []
+        self._is_killed = False
+        self._recent_margins_pct = []
+
+    for _dq_path in (
+        "revenue_os.services.sea.diagnostic_queue",
+        "graxia.packages.revenue_os.services.sea.diagnostic_queue",
+    ):
+        try:
+            _m = __import__(_dq_path, fromlist=["DiagnosticQueue"])
+            monkeypatch.setattr(_m.DiagnosticQueue, "__init__", _fake_init)
+            monkeypatch.setattr(_m.DiagnosticQueue, "enqueue", _fake_enqueue)
+        except Exception:
+            continue
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://testserver") as client:
+        raw = json.dumps(
+            _checkout_event(
+                tenant_id=tenant_id, channel="tiktok", session_id=session_id
+            ),
+            separators=(",", ":"),
+        ).encode()
+        ts = str(int(time.time()))
+        sig = hmac.new(
+            real_secret.encode(), f"{ts}.{raw.decode()}".encode(), hashlib.sha256
+        ).hexdigest()
+        resp = await client.post(
+            "/api/sea/payments/stripe-webhook",
+            content=raw,
+            headers={
+                "Stripe-Signature": f"t={ts},v1={sig}",
+                "Content-Type": "application/json",
+            },
+        )
+        assert resp.status_code == 200, f"unexpected {resp.status_code}: {resp.text}"
+        body = resp.json()
+        assert body["accepted"] is True
+        assert body["batch_id"] == "batch_kwargs_assert", (
+            f"enqueue did not run successfully; reason={body.get('reason')!r}; "
+            "this is the pre-existing enqueue-signature-mismatch bug"
+        )
+
+    assert captured["n"] == 1
+    kw = captured["kwargs"]
+    assert kw is not None
+    assert kw["tenant_id"] == tenant_id
+    assert kw["source_system"] == "tiktok", (
+        f"expected channel value to flow into source_system; got {kw.get('source_system')!r}"
+    )
+    assert kw["external_order_key"] == session_id
+    assert isinstance(kw["rows"], list) and len(kw["rows"]) == 1
+    assert kw["rows"][0]["channel"] == "tiktok"
+    assert kw["rows"][0]["amount_minor"] == 490000
+    assert kw["rows"][0]["currency"] == "THB"
+    assert kw["requester"] == "stripe_webhook"
