@@ -141,6 +141,10 @@ export const approvals = {
     const qs = new URLSearchParams(cleanParams(params)).toString();
     return request<{ approvals: any[]; total: number }>(`/api/approvals${qs ? `?${qs}` : ""}`);
   },
+  // Live auto-approve policy (which object types / agents skip humans).
+  policy: () => request<{ enabled: boolean; object_types: string[]; agents: string[] }>(
+    "/api/approvals/policy"
+  ),
   approve: (id: string, data?: { notes?: string }) =>
     request<any>(`/api/approvals/${id}/approve`, {
       method: "POST",

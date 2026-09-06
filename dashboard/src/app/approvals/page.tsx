@@ -28,6 +28,7 @@ export default function ApprovalsPage() {
   const [actionModal, setActionModal] = useState<{ id: string; action: "approve" | "reject" } | null>(null);
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [policy, setPolicy] = useState<{ enabled: boolean; object_types: string[]; agents: string[] } | null>(null);
 
   const fetchApprovals = () => {
     setLoading(true);
@@ -42,6 +43,10 @@ export default function ApprovalsPage() {
   };
 
   useEffect(() => { fetchApprovals(); }, [filter]);
+
+  useEffect(() => {
+    approvalsApi.policy().then(setPolicy).catch(() => {});
+  }, []);
 
   const handleAction = async () => {
     if (!actionModal) return;
@@ -76,6 +81,18 @@ export default function ApprovalsPage() {
       </div>
 
       {/* Filters */}
+      {policy?.enabled && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:border-emerald-900/40 dark:bg-emerald-900/20 dark:text-emerald-300">
+          Auto-approve is ON — matching items skip this queue:{" "}
+          {policy.object_types.length > 0 && (
+            <span>types: {policy.object_types.join(", ")}</span>
+          )}
+          {policy.object_types.length > 0 && policy.agents.length > 0 && <span>; </span>}
+          {policy.agents.length > 0 && (
+            <span>agents: {policy.agents.join(", ")}</span>
+          )}
+        </div>
+      )}
       <div className="flex gap-2">
         {["pending", "approved", "rejected", "all"].map((f) => (
           <button
