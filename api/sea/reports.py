@@ -84,6 +84,29 @@ class RealModeStatus(BaseModel):
     total: int
 
 
+class ProofToProfitLanding(BaseModel):
+    """Phase 7+ landing-page data bundle for the marketing site.
+
+    Combines the tier pricing, real-mode status, and the proof-to-profit
+    narrative copy into a single GET response so the dashboard /
+    marketing site can render the page from one round-trip.
+
+    `value_props` is a list of bullet points (3 short strings) that
+    the landing page renders next to the tier comparison table.
+    `headline` is the H1 the marketing page should use. `subhead` is
+    the supporting line under it. `proof_metric` is the headline
+    number from the design doc: "~฿395k MRR target = 10 paid
+    diagnostics → 5 pilots → 3 retainers" (see
+    .agents/product-marketing-context.md for the full derivation).
+    """
+    headline: str
+    subhead: str
+    value_props: list[str]
+    tiers: list[TierPricing]
+    integrations: dict[str, str]
+    proof_metric: str
+
+
 # Phase 7+ tier descriptions (not in pricing.py — UI copy).
 _TIER_DESCRIPTIONS: dict[str, str] = {
     "diagnostic": (
@@ -144,6 +167,55 @@ async def real_mode_status() -> RealModeStatus:
         real_count=sum(1 for v in status.values() if v == "real"),
         mock_count=sum(1 for v in status.values() if v == "mock"),
         total=len(status),
+    )
+
+
+@router.get("/proof_to_profit", response_model=ProofToProfitLanding)
+async def proof_to_profit_landing() -> ProofToProfitLanding:
+    """Bundle the landing-page data into a single response.
+
+    Public endpoint (no tenant gate). Combines the tier pricing
+    (from /tiers) + real-mode status (from /real_mode) + the
+    proof-to-profit narrative copy into one round-trip so the
+    marketing site can render the page in <500ms.
+
+    Copy is sourced from .agents/product-marketing-context.md and
+    mirrors the OPERATIONS.md "First 10 paying" derivation:
+      10 paid diagnostics × ฿4,900 = ฿49,000
+       5 pilots × ฿29,000 × 12 = ฿1,740,000/year (~฿145k MRR)
+       3 retainers × ฿59,000 × 12 = ฿2,124,000/year (~฿177k MRR)
+      = ~฿395k MRR (≈ USD 11k/mo) at the 10/5/3 inflection
+    """
+    from revenue_os.services.sea.pricing import (
+        ANNUAL_DISCOUNT_PCT,
+        TIERS,
+        annual_price,
+    )
+    from revenue_os.services.sea.real_clients import summarize_real_mode
+
+    tiers: list[TierPricing] = []
+    for name, monthly in TIERS.items():
+        tiers.append(TierPricing(
+            tier=name,
+            monthly_thb=f"{monthly:,.0f}",
+            annual_thb=f"{annual_price(monthly):,.0f}",
+            annual_discount_pct=f"{ANNUAL_DISCOUNT_PCT:.0%}",
+            description=_TIER_DESCRIPTIONS.get(name, ""),
+        ))
+    return ProofToProfitLanding(
+        headline="Prove your channel makes money before you scale it.",
+        subhead=(
+            "One paid diagnostic, one pilot month, one retainer. "
+            "Money first, commitment second."
+        ),
+        value_props=[
+            "Diagnostic in 24h: real orders, real margin, real go/pause.",
+            "Pilot proves the channel: 1 month of read + 1 write per month.",
+            "Retainer: monthly diagnostic + 4 follow-ups + quarterly reset.",
+        ],
+        tiers=tiers,
+        integrations=summarize_real_mode(),
+        proof_metric="~฿395k MRR at 10 diagnostics + 5 pilots + 3 retainers",
     )
 
 

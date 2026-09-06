@@ -76,6 +76,7 @@ jobs:
             tests/test_token_chain_revocation.py \
             tests/test_billing_pure.py \
             tests/test_sea_real_clients.py \
+            tests/test_sea_landing.py \
             tests/test_waitlist.py \
             tests/test_validators.py \
             tests/test_scoring.py \
