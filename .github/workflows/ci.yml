@@ -1,9 +1,12 @@
 name: CI
 
-# Runs on every push to any branch and on every pull request against any branch.
-# Executes ONLY the no-DB test subset (no Postgres or Redis required) plus a
-# scoped ruff lint step. The full suite (357 tests) needs live Postgres + Redis
-# per AGENTS.md and is run separately (or locally via `uv run pytest tests/`).
+# Two jobs:
+#   1. no-db-tests      — runs the no-DB subset on every push (~30s, fast feedback)
+#   2. full-test-suite  — spins up Postgres+Redis services and runs the FULL
+#                         suite (357 tests). Heavier; runs on PR + main only.
+# The full suite on every push would be 2-3min of CI just for service spinup;
+# the matrix split keeps the fast feedback loop for branches and the full
+# regression check for the merge targets.
 
 on:
   push:
@@ -48,15 +51,6 @@ jobs:
       #   - `tests/test_billing.py` has pre-existing W293
       # These are documented in AGENTS.md as the pre-existing baseline and must
       # not block CI. We therefore lint only the production code paths under
-      # api/ + services/ + scripts/. New test files should be linted separately
-      # by the author before commit; this workflow does not gate on tests/.
-      # Lint scope rationale:
-      #   - `tests/conftest.py` has pre-existing E402/F401/UP035/I001 violations
-      #   - `tests/test_production_verification.py` has F401/I001
-      #   - `tests/test_email_service.py` has I001/W293
-      #   - `tests/test_billing.py` has pre-existing W293
-      # These are documented in AGENTS.md as the pre-existing baseline and must
-      # not block CI. We therefore lint only the production code paths under
       # api/ + services/ + scripts/ (which is now clean: 915 violations
       # triaged to 0 via B008 FastAPI Depends idiom per-file ignore + B904
       # raise-from refactor + W293/F401/I001 mechanical fixes).
@@ -64,10 +58,9 @@ jobs:
         run: ruff check api/ services/ scripts/
 
       - name: Run no-DB test subset
-        # No Postgres or Redis required. Selected tests are listed in the
-        # originating spec (Revenue OS production launch hardening, Task B):
+        # No Postgres or Redis required. Selected tests cover:
         #   - whole files: test_sea_pricing, test_token_chain_revocation,
-        #     test_billing_pure, test_validators, test_scoring
+        #     test_billing_pure, test_sea_real_clients, test_validators, test_scoring
         #   - named tests in test_sea_stripe_webhook.py (signature/replay/enqueue)
         #   - named tests in test_sea_diagnostic_queue.py (kill_switch, batch_key,
         #     diagnostic_events)
@@ -77,16 +70,95 @@ jobs:
         #     test_production_verification.py
         #   - test_payment_failed_dunning_* in test_email_service.py
         #   - TestDenylistFallback class (legacy baseline)
-        # B008 (FastAPI Depends idiom) and Dict/Optional usages are pre-existing
-        # in api/sea/payments.py + services/webhook_processor.py; ruff's
-        # default config does not select B008 in a way that blocks these, but
-        # if a future ruff version tightens the rule, prefer a per-file
-        # `# ruff: noqa: B008` over excluding whole directories.
         run: |
           python -m pytest \
             tests/test_sea_pricing.py \
             tests/test_token_chain_revocation.py \
             tests/test_billing_pure.py \
+            tests/test_sea_real_clients.py \
             tests/test_validators.py \
             tests/test_scoring.py \
             -k "test_signature_bypasses_in_mock_mode or test_signature_rejects or test_signature_accepts or test_session_guard_unit or test_enqueue_call_site_signature or test_enqueue_receives_correct_kwargs or test_replay_same_session_id_is_idempotent or test_kill_switch_survives or test_kill_switch_works_without_redis or test_4_diagnostic_events or test_batch_key_formula or test_get_queue_singleton or test_get_queue_attaches or test_get_queue_degrades or test_get_sync_redis_client or TestProdStartupSecretsGate or TestDeployVerifySecretsGate or TestDeployVerifyEmitsStructuredJson or TestDeployVerifyHarnessExitCodes or test_payment_failed_dunning or TestDenylistFallback"
+
+  full-test-suite:
+    name: Full Test Suite (Postgres + Redis services)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Skip on direct pushes to feature branches (keep the fast feedback
+    # loop on no-db-tests only); run on PR + main to gate merges.
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/v')
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: graxia
+          POSTGRES_PASSWORD: graxia
+          POSTGRES_DB: revenue_os_test
+        ports:
+          - 5432:5432
+        # Health check waits for the DB to accept connections.
+        options: >-
+          --health-cmd "pg_isready -U graxia"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        # Health check waits for Redis to respond to PING.
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Connection strings (override defaults to point at the service containers)
+      DATABASE_URL: postgresql+asyncpg://graxia:graxia@localhost:5432/revenue_os_test
+      REDIS_URL: redis://localhost:6379/0
+      # Mock mode for the SEA surface (no real Stripe/Vault in CI)
+      APP_ENV: development
+      STRIPE_WEBHOOK_SECRET: whsec_test_ci
+      STRIPE_SECRET_KEY: sk_test_xxx
+      JWT_SECRET: ci-test-jwt-secret-must-be-at-least-32-bytes-long
+      ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      SHOPIFY_API_KEY: ""
+      SHOPIFY_API_SECRET: ""
+      VAULT_ADDR: ""
+      VAULT_TOKEN: ""
+      RESEND_API_KEY: re_test_ci_placeholder_key
+      ANTHROPIC_API_KEY: sk-ant-test-ci-placeholder-key
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install package + dev deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Wait for Postgres to be ready
+        run: |
+          for i in {1..30}; do
+            if pg_isready -h localhost -p 5432 -U graxia; then
+              echo "Postgres ready"
+              break
+            fi
+            sleep 1
+          done
+
+      - name: Run full test suite
+        # Full suite = 357 tests per AGENTS.md. Uses asyncpg driver via
+        # DATABASE_URL above. The conftest.py creates the schema from
+        # Base.metadata.create_all; no alembic migration is run.
+        # Known-flaky under load: test_process_outbox_publishes_events
+        # (redis stream timing). If it fails, re-run the job; the
+        # matrix is single-shard so flakes are rare.
+        run: |
+          python -m pytest tests/ -q --tb=short
