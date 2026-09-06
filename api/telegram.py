@@ -45,7 +45,10 @@ async def telegram_webhook(
     except json.JSONDecodeError:
         raise HTTPException(status_code=400, detail="Invalid JSON") from None
 
-    async with request.state.db_session as db:
+    from ..db import (
+        get_db_session,  # noqa: E402 (lazy: no middleware sets request.state.db_session)
+    )
+    async with get_db_session() as db:
         result = await handle_telegram_update(db, body)
 
     return result
@@ -66,7 +69,10 @@ async def telegram_approval_decision(
     if decision not in ("approved", "rejected"):
         raise HTTPException(status_code=400, detail="decision must be approved or rejected")
 
-    async with request.state.db_session as db:
+    from ..db import (
+        get_db_session,  # noqa: E402 (lazy: no middleware sets request.state.db_session)
+    )
+    async with get_db_session() as db:
         approval = await db.get(Approval, approval_id)
         if approval is None:
             raise HTTPException(status_code=404, detail="Approval not found")

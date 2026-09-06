@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { approvals } from "@/lib/api";
+import { approvals as approvalsApi } from "@/lib/api";
 
 interface Approval {
   id: string;
@@ -22,7 +22,7 @@ function StatusBadge({ status }: { status: string }) {
 }
 
 export default function ApprovalsPage() {
-  const [approvals, setApprovals] = useState<Approval[]>([]);
+  const [items, setItems] = useState<Approval[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState("pending");
   const [actionModal, setActionModal] = useState<{ id: string; action: "approve" | "reject" } | null>(null);
@@ -35,8 +35,8 @@ export default function ApprovalsPage() {
     if (filter !== "all") params.status = filter;
     // Phase 5+ fix: use the api.ts helper (which injects the
     // Authorization header from localStorage) instead of raw fetch.
-    approvals.list(params)
-      .then((d) => setApprovals((d as any).approvals || []))
+    approvalsApi.list(params)
+      .then((d) => setItems((d as any).approvals || []))
       .catch(() => {})
       .finally(() => setLoading(false));
   };
@@ -48,13 +48,14 @@ export default function ApprovalsPage() {
     setSubmitting(true);
     try {
       // Phase 5+ fix: use api.ts helper (injects Authorization
-      // header) instead of raw fetch — without it, POST returned
+      // header) instead of raw fetch - without it, POST returned
       // 401 and the change silently failed.
-      const data = { notes: notes || undefined };
+      // Reject requires a reason (backend 400s otherwise) — the
+      // notes field doubles as the reason for rejections.
       if (actionModal.action === "approve") {
-        await approvals.approve(actionModal.id, data);
+        await approvalsApi.approve(actionModal.id, { notes: notes || undefined });
       } else {
-        await approvals.reject(actionModal.id, data);
+        await approvalsApi.reject(actionModal.id, { reason: notes, notes: notes || undefined });
       }
       setActionModal(null);
       setNotes("");
@@ -97,14 +98,14 @@ export default function ApprovalsPage() {
           <div className="rounded-xl border border-slate-200 bg-white p-8 text-center dark:border-slate-700 dark:bg-slate-800">
             <div className="text-slate-400">Loading...</div>
           </div>
-        ) : approvals.length === 0 ? (
+        ) : items.length === 0 ? (
           <div className="rounded-xl border border-slate-200 bg-white p-8 text-center dark:border-slate-700 dark:bg-slate-800">
             <p className="text-sm text-slate-500 dark:text-slate-400">
               {filter === "pending" ? "No pending approvals — all caught up!" : `No ${filter} approvals found.`}
             </p>
           </div>
         ) : (
-          approvals.map((a) => (
+          items.map((a) => (
             <div key={a.id} className="card-hover rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-800">
               <div className="flex items-start justify-between gap-4">
                 <div className="flex-1 min-w-0">
@@ -159,7 +160,7 @@ export default function ApprovalsPage() {
             <textarea
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="Add notes (optional)..."
+              placeholder={actionModal.action === "approve" ? "Add notes (optional)..." : "Rejection reason (required)..."}
               className="mt-4 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
               rows={3}
             />

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { auth, apiKeys, oauthClients } from "@/lib/api";
+import { auth, apiKeys as apiKeysApi, oauthClients as oauthClientsApi } from "@/lib/api";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
@@ -25,8 +25,8 @@ function InfoRow({ label, value }: { label: string; value: string }) {
 
 export default function SettingsPage() {
   const [user, setUser] = useState<any>(null);
-  const [apiKeys, setApiKeys] = useState<any[]>([]);
-  const [oauthClients, setOauthClients] = useState<any[]>([]);
+  const [keys, setKeys] = useState<any[]>([]);
+  const [clients, setClients] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [newKeyName, setNewKeyName] = useState("");
   const [newKeyResult, setNewKeyResult] = useState<string | null>(null);
@@ -37,12 +37,12 @@ export default function SettingsPage() {
     // Authorization header from localStorage) instead of raw fetch.
     Promise.all([
       auth.me().catch(() => null),
-      apiKeys.list().catch(() => ({ keys: [] })),
-      oauthClients.list().catch(() => ({ clients: [] })),
+      apiKeysApi.list().catch(() => ({ keys: [] })),
+      oauthClientsApi.list().catch(() => ({ clients: [] })),
     ]).then(([userData, keysData, clientsData]) => {
       setUser(userData);
-      setApiKeys((keysData as any).keys || (keysData as any) || []);
-      setOauthClients((clientsData as any).clients || (clientsData as any) || []);
+      setKeys((keysData as any).keys || (keysData as any) || []);
+      setClients((clientsData as any).clients || (clientsData as any) || []);
     }).finally(() => setLoading(false));
   }, []);
 
@@ -50,12 +50,12 @@ export default function SettingsPage() {
     if (!newKeyName.trim()) return;
     try {
       // Phase 5+ fix: use api.ts helper (centralized auth header).
-      const data = await apiKeys.create({
+      const data = await apiKeysApi.create({
         name: newKeyName, scopes: ["read", "write"],
       }) as any;
       if (data.key) {
         setNewKeyResult(data.key);
-        setApiKeys((prev) => [...prev, { id: data.id || Date.now(), name: newKeyName, created_at: new Date().toISOString() }]);
+        setKeys((prev) => [...prev, { id: data.id || Date.now(), name: newKeyName, created_at: new Date().toISOString() }]);
         setNewKeyName("");
       }
     } catch {
@@ -117,7 +117,7 @@ export default function SettingsPage() {
             </button>
           </div>
 
-          {apiKeys.length > 0 ? (
+          {keys.length > 0 ? (
             <div className="overflow-hidden rounded-lg border border-gray-200 dark:border-gray-700">
               <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
                 <thead className="bg-gray-50 dark:bg-gray-700">
@@ -128,7 +128,7 @@ export default function SettingsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
-                  {apiKeys.map((k: any, i: number) => (
+                  {keys.map((k: any, i: number) => (
                     <tr key={k.id || i}>
                       <td className="px-4 py-2 text-sm text-gray-900 dark:text-gray-100">{k.name || `Key ${i + 1}`}</td>
                       <td className="px-4 py-2 text-sm font-mono text-gray-600 dark:text-gray-400">{k.key_prefix ? `${k.key_prefix}...` : "••••••••"}</td>
@@ -148,7 +148,7 @@ export default function SettingsPage() {
 
       {/* OAuth2 Clients */}
       <Section title="🔐 OAuth2 Clients">
-        {oauthClients.length > 0 ? (
+        {clients.length > 0 ? (
           <div className="overflow-hidden rounded-lg border border-gray-200 dark:border-gray-700">
             <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
               <thead className="bg-gray-50 dark:bg-gray-700">
@@ -160,7 +160,7 @@ export default function SettingsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
-                {oauthClients.map((c: any, i: number) => (
+                {clients.map((c: any, i: number) => (
                   <tr key={c.client_id || i}>
                     <td className="px-4 py-2 text-sm text-gray-900 dark:text-gray-100">{c.client_name || "—"}</td>
                     <td className="px-4 py-2 text-sm font-mono text-gray-600 dark:text-gray-400">{c.client_id?.slice(0, 16)}...</td>

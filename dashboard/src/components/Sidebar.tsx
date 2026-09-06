@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useAuth } from "@/lib/authContext";
 
 const nav = [
   { href: "/", label: "Dashboard", icon: "📊" },
@@ -24,6 +25,7 @@ const nav = [
 
 export function Sidebar() {
   const pathname = usePathname();
+  const { user, logout, isLoading } = useAuth();
 
   return (
     <aside className="flex h-screen w-64 flex-col border-r border-gray-200 bg-white">
@@ -71,9 +73,27 @@ export function Sidebar() {
         })}
       </nav>
 
-      {/* Footer */}
+      {/* Footer — session state (real user from /api/me, not a stub) */}
       <div className="border-t border-gray-100 px-6 py-3">
-        <p className="text-xs text-gray-400">Revenue OS v1.0</p>
+        {!isLoading && user ? (
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="truncate text-xs font-medium text-gray-900">{(user as any).email}</p>
+              <p className="text-[11px] text-gray-400 capitalize">{(user as any).role}</p>
+            </div>
+            <button
+              onClick={logout}
+              className="rounded-md px-2 py-1 text-xs font-medium text-gray-500 hover:bg-gray-100 hover:text-gray-900"
+            >
+              Logout
+            </button>
+          </div>
+        ) : !isLoading ? (
+          <Link href="/login" className="block rounded-md px-2 py-1 text-center text-xs font-medium text-indigo-600 hover:bg-indigo-50">
+            Sign in
+          </Link>
+        ) : null}
+        <p className="mt-2 text-xs text-gray-400">Revenue OS v1.0</p>
       </div>
     </aside>
   );

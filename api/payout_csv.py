@@ -74,7 +74,10 @@ async def import_payout_csv_endpoint(
         return PayoutCsvResponse(platform=platform, matched=0, created=0, skipped=0)
 
     # Import into DB
-    async with request.state.db_session as db:
+    from ..db import (
+        get_db_session,  # noqa: E402 (lazy: no middleware sets request.state.db_session)
+    )
+    async with get_db_session() as db:
         result = await import_payout_csv(db, platform, csv_content)
 
     return PayoutCsvResponse(
@@ -134,8 +137,11 @@ async def import_payout_csv_batch_endpoint(
     for plat, lines in by_platform.items():
         csvs[plat] = "".join(lines)
 
+    from ..db import (
+        get_db_session,  # noqa: E402 (lazy: no middleware sets request.state.db_session)
+    )
     from ..finance.payout_csv import import_all_payout_csvs
-    async with request.state.db_session as db:
+    async with get_db_session() as db:
         results = await import_all_payout_csvs(db, csvs)
 
     return PayoutCsvBatchResponse(results=results)

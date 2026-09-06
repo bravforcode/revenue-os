@@ -12,7 +12,8 @@ export default function CustomersPage() {
   useEffect(() => {
     setLoading(true);
     customers.list({ search: search || undefined, limit: 50 })
-      .then((r) => { setData(r.customers); setTotal(r.total); })
+      // Backend returns {customers, count} (not `total`).
+      .then((r: any) => { setData(r.customers); setTotal(r.count ?? r.total ?? 0); })
       .catch(() => {})
       .finally(() => setLoading(false));
   }, [search]);
@@ -35,17 +36,20 @@ export default function CustomersPage() {
         />
       </div>
 
-      {/* Table */}
+      {/* Table — columns mirror the real Customer serialize shape
+          (api/customers.py:_serialize): name / email / total_spent_cents /
+          first+last purchase / tags. There is no phone, platform-breakdown,
+          or segment column server-side, so those imagined columns are gone. */}
       <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
         <table className="min-w-full divide-y divide-gray-200">
           <thead className="bg-gray-50">
             <tr>
               <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Name</th>
               <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Email</th>
-              <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Phone</th>
-              <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Platforms</th>
-              <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">LTV</th>
-              <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Segment</th>
+              <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Total Spent</th>
+              <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">First Purchase</th>
+              <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Last Purchase</th>
+              <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Tags</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
@@ -56,19 +60,25 @@ export default function CustomersPage() {
             ) : (
               data.map((c) => (
                 <tr key={c.id} className="hover:bg-gray-50">
-                  <td className="px-4 py-3 text-sm font-medium text-gray-900">{c.full_name || "—"}</td>
+                  <td className="px-4 py-3 text-sm font-medium text-gray-900">{c.name || "-"}</td>
                   <td className="px-4 py-3 text-sm text-gray-600">{c.email}</td>
-                  <td className="px-4 py-3 text-sm text-gray-600">{c.phone || "—"}</td>
-                  <td className="px-4 py-3 text-sm text-gray-600">
-                    {c.platforms?.join(", ") || c.primary_platform || "—"}
-                  </td>
                   <td className="px-4 py-3 text-sm text-right font-medium text-gray-900">
-                    ฿{c.lifetime_value?.toLocaleString() || "0"}
+                    ฿{((c.total_spent_cents || 0) / 100).toLocaleString()}
+                  </td>
+                  <td className="px-4 py-3 text-sm text-gray-600">
+                    {c.first_purchase_at ? new Date(c.first_purchase_at).toLocaleDateString() : "-"}
+                  </td>
+                  <td className="px-4 py-3 text-sm text-gray-600">
+                    {c.last_purchase_at ? new Date(c.last_purchase_at).toLocaleDateString() : "-"}
                   </td>
                   <td className="px-4 py-3">
-                    <span className="inline-flex rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700">
-                      {c.segment || "new"}
-                    </span>
+                    {(Array.isArray(c.tags) ? c.tags : []).length > 0 ? (
+                      <span className="inline-flex rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700">
+                        {(c.tags as string[]).join(", ")}
+                      </span>
+                    ) : (
+                      <span className="text-sm text-gray-400">-</span>
+                    )}
                   </td>
                 </tr>
               ))

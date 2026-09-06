@@ -13,7 +13,16 @@ export default function WebhooksPage() {
       webhooks.logs({ limit: 50 }),
       webhooks.stats(),
     ])
-      .then(([logs, s]) => { setEvents(logs.events); setStats(s); })
+      // Backend stats shape is {by_provider, by_status, total_errors};
+      // derive the card numbers from by_status here.
+      .then(([logs, s]: any[]) => {
+        setEvents(logs.events);
+        const byStatus: Record<string, number> = s.by_status || {};
+        const total = Object.values(byStatus).reduce((a: number, b: number) => a + b, 0);
+        const successful = byStatus.processed || 0;
+        const failed = byStatus.failed || 0;
+        setStats({ total, successful, failed, pending_retry: total - successful - failed });
+      })
       .catch(() => {})
       .finally(() => setLoading(false));
   }, []);
@@ -75,7 +84,7 @@ export default function WebhooksPage() {
                     </span>
                   </td>
                   <td className="px-4 py-3 text-sm text-gray-500">
-                    {e.created_at ? new Date(e.created_at).toLocaleString() : "—"}
+                    {e.received_at ? new Date(e.received_at).toLocaleString() : "-"}
                   </td>
                 </tr>
               ))

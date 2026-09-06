@@ -17,15 +17,19 @@ export default function ProductsPage() {
   return (
     <div className="space-y-6">
       <h1 className="text-2xl font-bold text-gray-900">Products</h1>
+      {/* Columns mirror the real ProductResponse shape
+          (api/products.py): name / slug / type / price_cents /
+          is_physical / status. There is no sku / category / stock
+          column server-side (inventory lives in ChannelInventory). */}
       <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
         <table className="min-w-full divide-y divide-gray-200">
           <thead className="bg-gray-50">
             <tr>
               <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Name</th>
-              <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">SKU</th>
-              <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Category</th>
+              <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Slug</th>
+              <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Type</th>
               <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Price</th>
-              <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Stock</th>
+              <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Fulfillment</th>
               <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
             </tr>
           </thead>
@@ -38,10 +42,12 @@ export default function ProductsPage() {
               data.map((p) => (
                 <tr key={p.id} className="hover:bg-gray-50">
                   <td className="px-4 py-3 text-sm font-medium text-gray-900">{p.name}</td>
-                  <td className="px-4 py-3 text-sm text-gray-600 font-mono">{p.sku || "—"}</td>
-                  <td className="px-4 py-3 text-sm text-gray-600">{p.category || "—"}</td>
-                  <td className="px-4 py-3 text-sm text-right font-medium text-gray-900">฿{p.price?.toLocaleString() || "0"}</td>
-                  <td className="px-4 py-3 text-sm text-right text-gray-900">{p.stock ?? "—"}</td>
+                  <td className="px-4 py-3 text-sm text-gray-600 font-mono">{p.slug || "-"}</td>
+                  <td className="px-4 py-3 text-sm text-gray-600 capitalize">{p.type || "-"}</td>
+                  <td className="px-4 py-3 text-sm text-right font-medium text-gray-900">
+                    ฿{p.price_cents != null ? (p.price_cents / 100).toLocaleString() : "0"} {p.currency || ""}
+                  </td>
+                  <td className="px-4 py-3 text-sm text-gray-600">{p.is_physical ? "physical" : "digital"}</td>
                   <td className="px-4 py-3">
                     <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${p.status === "active" ? "bg-green-100 text-green-800" : "bg-gray-100 text-gray-600"}`}>
                       {p.status || "active"}

@@ -17,6 +17,7 @@ load_dotenv()  # must run before any module reads DATABASE_URL / APP_ENV
 from fastapi import FastAPI  # noqa: E402
 from graxia.packages.revenue_os.api.analytics import router as analytics_router  # noqa: E402
 from graxia.packages.revenue_os.api.apikeys import router as apikeys_router  # noqa: E402
+from graxia.packages.revenue_os.api.approvals import router as approvals_router  # noqa: E402
 from graxia.packages.revenue_os.api.audit_log import router as audit_router  # noqa: E402
 from graxia.packages.revenue_os.api.auth import router as auth_router  # noqa: E402
 from graxia.packages.revenue_os.api.campaigns import router as campaigns_router  # noqa: E402
@@ -113,20 +114,31 @@ def create_app() -> FastAPI:
         pass  # optional — tenant middleware not required for single-tenant
 
     # ── Core CRUD ─────────────────────────────────────────────────────────
+    # NOTE (real-data audit): the customers/campaigns/subscriptions/
+    # suppliers/keys/audit/webhook-logs routers declare ABSOLUTE
+    # prefixes internally (e.g. APIRouter(prefix="/api/customers")).
+    # They MUST be mounted WITHOUT an extra prefix, otherwise every
+    # route doubles up (e.g. /api/customers/api/customers) and the
+    # dashboard's single-prefix calls 404. orders/products routers use
+    # relative prefixes, so they keep their mount prefix.
     app.include_router(orders_router, prefix="/api/orders", tags=["orders"])
     app.include_router(products_router, prefix="/api/products", tags=["products"])
-    app.include_router(customers_router, prefix="/api/customers", tags=["customers"])
-    app.include_router(campaigns_router, prefix="/api/campaigns", tags=["campaigns"])
-    app.include_router(subscriptions_router, prefix="/api/subscriptions", tags=["subscriptions"])
-    app.include_router(suppliers_router, prefix="/api/suppliers", tags=["suppliers"])
+    app.include_router(customers_router, tags=["customers"])
+    app.include_router(campaigns_router, tags=["campaigns"])
+    app.include_router(subscriptions_router, tags=["subscriptions"])
+    app.include_router(suppliers_router, tags=["suppliers"])
 
     # ── Analytics & Dashboard ──────────────────────────────────────────────
     app.include_router(analytics_router, prefix="/api/analytics", tags=["analytics"])
     app.include_router(dashboard_router, prefix="/api", tags=["dashboard"])
+    # Approvals list + approve/reject (router carries its own absolute
+    # /api/approvals prefix — mount bare, same rule as customers/keys).
+    app.include_router(approvals_router, tags=["approvals"])
 
     # ── Webhooks & Integrations ────────────────────────────────────────────
+    # (webhook_logs router has an absolute internal prefix — mount bare.)
     app.include_router(webhooks_router, prefix="/api/webhooks", tags=["webhooks"])
-    app.include_router(webhook_logs_router, prefix="/api/webhooks/log", tags=["webhook-logs"])
+    app.include_router(webhook_logs_router, tags=["webhook-logs"])
     app.include_router(checkout_router, prefix="/api/checkout", tags=["checkout"])
     app.include_router(line_oa_router, prefix="/api", tags=["line-oa"])
     app.include_router(telegram_router, prefix="/api", tags=["telegram"])
@@ -139,11 +151,13 @@ def create_app() -> FastAPI:
     app.include_router(dead_letter_router, prefix="/api", tags=["dead-letter"])
 
     # ── Auth & Admin ───────────────────────────────────────────────────────
+    # (audit router has an absolute internal prefix — mount bare; see note
+    # above. apikeys router likewise.)
     app.include_router(auth_router, prefix="/api", tags=["auth"])
-    app.include_router(audit_router, prefix="/api/audit", tags=["audit"])
+    app.include_router(audit_router, tags=["audit"])
 
     # ── API Keys & OAuth2 ──────────────────────────────────────────────────
-    app.include_router(apikeys_router, prefix="/api/keys", tags=["api-keys"])
+    app.include_router(apikeys_router, tags=["api-keys"])
     app.include_router(oauth2_router, prefix="/api", tags=["oauth2"])
     app.include_router(ws_router, tags=["websocket"])
     app.include_router(ws_stats_router, prefix="/api", tags=["websocket"])
@@ -189,7 +203,66 @@ def create_app() -> FastAPI:
     async def health():
         return {"status": "ok", "service": "revenue-os"}
 
+    _bootstrap_admin_user()
+
     return app
+
+
+def _bootstrap_admin_user() -> None:
+    """Create the first admin user from env at startup (if configured).
+
+    Reads SEED_ADMIN_EMAIL + SEED_ADMIN_PASSWORD (+ optional
+    SEED_ADMIN_NAME, default "Admin"). No-op when either var is unset.
+    Idempotent: skips silently when the email already exists.
+
+    Why at startup and not a seed script: the standalone user store is
+    an in-memory dict (services/auth_service.py:_users_db), so a
+    separate seed process cannot populate the RUNNING server's memory.
+   Env-driven first-boot bootstrap (the createsuperuser --noinput
+    pattern) is the standard answer. Remove both vars after the first
+    login, or keep them — re-bootstrapping an existing email is a
+    no-op, never a password reset.
+    """
+    import asyncio
+    import logging
+
+    logger = logging.getLogger("revenue_os.bootstrap")
+    email = os.getenv("SEED_ADMIN_EMAIL", "").strip()
+    password = os.getenv("SEED_ADMIN_PASSWORD", "")
+    if not email or not password:
+        return None
+
+    async def _run() -> None:
+        from graxia.packages.revenue_os.db import get_db_session
+        from graxia.packages.revenue_os.services.auth_service import (
+            UserCreate,
+            create_user,
+        )
+
+        async with get_db_session() as session:
+            try:
+                user = await create_user(
+                    session,
+                    UserCreate(
+                        email=email,
+                        password=password,
+                        name=os.getenv("SEED_ADMIN_NAME", "Admin"),
+                        role="admin",
+                    ),
+                )
+            except ValueError:
+                logger.info("bootstrap admin %s already exists; skipping", email)
+                return None
+            await session.commit()
+            logger.warning(
+                "bootstrap admin %s created (id=%s); "
+                "unset SEED_ADMIN_PASSWORD after first login",
+                email, user["id"],
+            )
+            return None
+
+    asyncio.run(_run())
+    return None
 
 
 app = create_app()

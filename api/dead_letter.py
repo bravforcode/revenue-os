@@ -48,7 +48,10 @@ async def list_dead_letters(
     By default only shows retries that haven't been exhausted.
     Set include_exhausted=true to see all, including those needing manual review.
     """
-    async with request.state.db_session as db:
+    from ..db import (
+        get_db_session,  # noqa: E402 (lazy: no middleware sets request.state.db_session)
+    )
+    async with get_db_session() as db:
         items = await get_dead_letters(db, include_exhausted=include_exhausted)
 
     return DeadLetterListResponse(
@@ -65,7 +68,10 @@ async def retry_dead_letters_endpoint(request: Request):
     match an order will be reconciled. Exhausted callbacks are left for
     manual review.
     """
-    async with request.state.db_session as db:
+    from ..db import (
+        get_db_session,  # noqa: E402 (lazy: no middleware sets request.state.db_session)
+    )
+    async with get_db_session() as db:
         result = await retry_dead_letters(db)
 
     if result.get("skipped"):

@@ -13,11 +13,13 @@ export default function AuditPage() {
   useEffect(() => {
     setLoading(true);
     const qs = new URLSearchParams({ limit: "50", ...(eventType ? { event_type: eventType } : {}) });
-    fetch(`${API_BASE}/api/audit/events?${qs}`, {
+    // Backend route is GET /api/audit/ returning {logs, count}
+    // (not /api/audit/events with {events, total} — that never existed).
+    fetch(`${API_BASE}/api/audit?${qs}`, {
       headers: { Authorization: `Bearer ${typeof window !== "undefined" ? localStorage.getItem("access_token") || "" : ""}` },
     })
       .then((r) => r.json())
-      .then((d) => { setEvents(d.events || []); setTotal(d.total || 0); })
+      .then((d) => { setEvents(d.logs || []); setTotal(d.count ?? d.total ?? 0); })
       .catch(() => {})
       .finally(() => setLoading(false));
   }, [eventType]);
@@ -45,31 +47,33 @@ export default function AuditPage() {
         ))}
       </div>
 
+      {/* Columns mirror the real AuditLog serialize shape
+          (api/audit_log.py): event_type / object_type+object_id /
+          message / created_at. There is no actor or channel column
+          server-side. */}
       <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
         <table className="min-w-full divide-y divide-gray-200">
           <thead className="bg-gray-50">
             <tr>
               <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Event Type</th>
               <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Object</th>
-              <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Actor</th>
-              <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Channel</th>
+              <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Message</th>
               <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Time</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
             {loading ? (
-              <tr><td colSpan={5} className="px-4 py-8 text-center text-gray-400">Loading...</td></tr>
+              <tr><td colSpan={4} className="px-4 py-8 text-center text-gray-400">Loading...</td></tr>
             ) : events.length === 0 ? (
-              <tr><td colSpan={5} className="px-4 py-8 text-center text-gray-400">No audit events</td></tr>
+              <tr><td colSpan={4} className="px-4 py-8 text-center text-gray-400">No audit events</td></tr>
             ) : (
               events.map((e) => (
                 <tr key={e.id} className="hover:bg-gray-50">
                   <td className="px-4 py-3 text-sm font-mono text-gray-900">{e.event_type}</td>
-                  <td className="px-4 py-3 text-sm text-gray-600">{e.object_type} #{e.object_id?.slice(0, 8)}</td>
-                  <td className="px-4 py-3 text-sm text-gray-600">{e.actor || "—"}</td>
-                  <td className="px-4 py-3 text-sm text-gray-600">{e.channel || "—"}</td>
+                  <td className="px-4 py-3 text-sm text-gray-600">{e.object_type || "-"} {e.object_id ? `#${String(e.object_id).slice(0, 8)}` : ""}</td>
+                  <td className="px-4 py-3 text-sm text-gray-600">{e.message || "-"}</td>
                   <td className="px-4 py-3 text-sm text-gray-500">
-                    {e.created_at ? new Date(e.created_at).toLocaleString() : "—"}
+                    {e.created_at ? new Date(e.created_at).toLocaleString() : "-"}
                   </td>
                 </tr>
               ))

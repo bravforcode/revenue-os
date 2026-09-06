@@ -19,7 +19,8 @@ export default function CampaignsPage() {
   const load = () => {
     setLoading(true);
     campaigns.list({ limit: 50 })
-      .then((r) => { setData(r.campaigns); setTotal(r.total); })
+      // Backend returns {campaigns, count} (not `total`).
+      .then((r: any) => { setData(r.campaigns); setTotal(r.count ?? r.total ?? 0); })
       .catch(() => {})
       .finally(() => setLoading(false));
   };
@@ -42,12 +43,17 @@ export default function CampaignsPage() {
         <p className="text-sm text-gray-500">{total} campaigns</p>
       </div>
 
+      {/* Columns mirror the real RevenueCampaign serialize shape
+          (api/campaigns.py): name / objective / budget_cents /
+          spend_cents / actual_revenue_cents / status. There is no
+          channel or roas column server-side — ROAS is computed here
+          as actual / spend (guarded against divide-by-zero). */}
       <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
         <table className="min-w-full divide-y divide-gray-200">
           <thead className="bg-gray-50">
             <tr>
               <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Name</th>
-              <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Channel</th>
+              <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Objective</th>
               <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Budget</th>
               <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Spent</th>
               <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">ROAS</th>
@@ -61,18 +67,20 @@ export default function CampaignsPage() {
             ) : data.length === 0 ? (
               <tr><td colSpan={7} className="px-4 py-8 text-center text-gray-400">No campaigns yet</td></tr>
             ) : (
-              data.map((c) => (
+              data.map((c) => {
+                const roas = c.spend_cents > 0 ? c.actual_revenue_cents / c.spend_cents : null;
+                return (
                 <tr key={c.id} className="hover:bg-gray-50">
                   <td className="px-4 py-3 text-sm font-medium text-gray-900">{c.name}</td>
-                  <td className="px-4 py-3 text-sm text-gray-600 capitalize">{c.channel}</td>
+                  <td className="px-4 py-3 text-sm text-gray-600">{c.objective || "-"}</td>
                   <td className="px-4 py-3 text-sm text-right text-gray-900">
-                    ฿{c.budget?.toLocaleString() || "0"}
+                    ฿{((c.budget_cents || 0) / 100).toLocaleString()}
                   </td>
                   <td className="px-4 py-3 text-sm text-right text-gray-900">
-                    ฿{c.spent?.toLocaleString() || "0"}
+                    ฿{((c.spend_cents || 0) / 100).toLocaleString()}
                   </td>
                   <td className="px-4 py-3 text-sm text-right font-medium text-gray-900">
-                    {c.roas ? `${(c.roas * 100).toFixed(0)}%` : "—"}
+                    {roas != null ? `${roas.toFixed(2)}x` : "-"}
                   </td>
                   <td className="px-4 py-3">
                     <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_COLORS[c.status] || "bg-gray-100 text-gray-800"}`}>
@@ -93,7 +101,8 @@ export default function CampaignsPage() {
                     </select>
                   </td>
                 </tr>
-              ))
+                );
+              })
             )}
           </tbody>
         </table>

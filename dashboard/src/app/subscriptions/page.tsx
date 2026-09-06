@@ -17,7 +17,8 @@ export default function SubscriptionsPage() {
 
   useEffect(() => {
     subscriptions.list({ limit: 50 })
-      .then((r) => { setData(r.subscriptions); setTotal(r.total); })
+      // Backend returns {subscriptions, count} (not `total`).
+      .then((r: any) => { setData(r.subscriptions); setTotal(r.count ?? r.total ?? 0); })
       .catch(() => {})
       .finally(() => setLoading(false));
   }, []);
@@ -49,10 +50,10 @@ export default function SubscriptionsPage() {
             ) : (
               data.map((s) => (
                 <tr key={s.id} className="hover:bg-gray-50">
-                  <td className="px-4 py-3 text-sm text-gray-900">{s.customer_email || s.customer_id?.slice(0, 8) || "—"}</td>
-                  <td className="px-4 py-3 text-sm font-medium text-gray-900">{s.plan_name || s.plan_id || "—"}</td>
+                  <td className="px-4 py-3 text-sm text-gray-900">{s.customer_email || "-"}</td>
+                  <td className="px-4 py-3 text-sm font-medium text-gray-900">{s.plan || "-"}</td>
                   <td className="px-4 py-3 text-sm text-right font-medium text-gray-900">
-                    ฿{s.amount?.toLocaleString() || "0"}/{s.interval || "mo"}
+                    ฿{s.price_cents != null ? (s.price_cents / 100).toLocaleString() : "0"}/mo
                   </td>
                   <td className="px-4 py-3">
                     <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_COLORS[s.status] || "bg-gray-100 text-gray-800"}`}>

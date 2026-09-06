@@ -12,24 +12,13 @@ export default function DeadLettersPage() {
   const load = () => {
     setLoading(true);
     deadLetters.list({ limit: 50 })
-      .then((r) => { setData(r.dead_letters); setTotal(r.total); })
+      // Backend returns {items, count} (not {dead_letters, total}).
+      .then((r: any) => { setData(r.items || []); setTotal(r.count ?? 0); })
       .catch(() => {})
       .finally(() => setLoading(false));
   };
 
   useEffect(() => { load(); }, []);
-
-  const handleRetry = async (id: string) => {
-    setRetrying(id);
-    try {
-      await deadLetters.retry(id);
-      load();
-    } catch (e) {
-      console.error("Retry failed:", e);
-    } finally {
-      setRetrying(null);
-    }
-  };
 
   const handleRetryAll = async () => {
     setRetrying("all");
@@ -70,26 +59,29 @@ export default function DeadLettersPage() {
           </div>
         ) : (
           data.map((dl) => (
-            <div key={dl.id} className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+            // Item shape mirrors DeadLetterResponse (api/dead_letter.py):
+            // callback_id / payload / retry_count / error / created_at.
+            // There is no per-item retry endpoint (only retry-all), so
+            // rows show the error instead of a Retry button.
+            <div key={dl.callback_id} className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
               <div className="flex items-start justify-between">
                 <div className="space-y-1">
-                  <p className="text-sm font-medium text-gray-900">
-                    ฿{dl.amount?.toLocaleString()} — {dl.payer_name || "Unknown payer"}
+                  <p className="text-sm font-medium text-gray-900 font-mono">
+                    {dl.callback_id}
                   </p>
                   <p className="text-xs text-gray-500">
-                    Ref: {dl.payment_ref || "—"} • Attempt {dl.retry_count || 0}/3
+                    Attempt {dl.retry_count || 0}/3
                   </p>
+                  {dl.error && (
+                    <p className="text-xs text-red-600">{dl.error}</p>
+                  )}
                   <p className="text-xs text-gray-400">
-                    {dl.created_at ? new Date(dl.created_at).toLocaleString() : "—"}
+                    {dl.created_at ? new Date(dl.created_at).toLocaleString() : "-"}
                   </p>
                 </div>
-                <button
-                  onClick={() => handleRetry(dl.id)}
-                  disabled={retrying === dl.id}
-                  className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
-                >
-                  {retrying === dl.id ? "..." : "Retry"}
-                </button>
+                <span className="rounded-lg bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-700">
+                  unmatched
+                </span>
               </div>
             </div>
           ))
