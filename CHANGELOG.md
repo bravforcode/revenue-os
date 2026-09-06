@@ -9,6 +9,46 @@ adapted for a phases-as-features project.
 
 ---
 
+## [Released] — v1.2.0 (2026-09-06)
+
+Production release. Promotes `v1.2.0-production-to-money` to the
+unqualified `v1.2.0` per the CHANGELOG suffix-dropping convention.
+The deployment contract is complete; the remaining launch work is
+operational (DBA readonly role, prod secrets, deploy verification,
+dashboard wiring, first-10-paying DMs).
+
+Tag: `v1.2.0` (commit `7740824`).
+
+Engineering polish past the suffixed tag:
+
+  - 915 pre-existing ruff violations triaged to 0 across
+    api/ + services/ + scripts/ (B008 per-file ignore for the FastAPI
+    Depends idiom + B904 raise-from refactor + W293/F401/I001
+    mechanical fixes; one real bug found: `Decimal` used but not
+    imported in services/sea/intake_service.py:65). CI lint step is
+    now blocking.
+  - Unified real-mode factory (`services/sea/real_clients.py`):
+    `is_real_mode()` / `summarize_real_mode()` /
+    `safe_get_stripe_client()` / `safe_get_vault_client()` /
+    `safe_get_shopify_client()` covering all 5 integrations
+    (shopify, stripe, vault, anthropic, resend). Unknown names
+    default to mock. Adds `hvac` as a dep for real Vault.
+  - `GET /api/sea/reports/real_mode` — dashboard status banner
+    (public; leaks no secrets, only boolean state).
+  - `POST /api/customers/waitlist` — public, idempotent-on-email
+    waitlist endpoint (tags + notes + `waitlist.joined` audit).
+  - `GET /api/sea/reports/proof_to_profit` — landing-page bundle
+    (headline + subhead + 3 value props + tiers + integrations +
+    ~฿395k MRR metric) for the marketing site, one round-trip.
+  - CI: no-db-tests job on every push (~30s) + full-test-suite job
+    (Postgres:16 + Redis:7 services) on PR + main + v* branches.
+
+Tests: 111 no-DB tests pass (66 from the plan round + 32 real_clients
++ 8 waitlist + 5 landing). The authoritative count comes from the final
+sweep below. CI runs the no-DB subset on every push.
+
+---
+
 ## [Released] — v1.2.0-production-to-money (2026-09-04)
 
 Phase 7+ production hardening: fail-closed secrets gate, Stripe webhook
