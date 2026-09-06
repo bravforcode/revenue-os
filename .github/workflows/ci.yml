@@ -76,6 +76,7 @@ jobs:
             tests/test_token_chain_revocation.py \
             tests/test_billing_pure.py \
             tests/test_sea_real_clients.py \
+            tests/test_waitlist.py \
             tests/test_validators.py \
             tests/test_scoring.py \
             -k "test_signature_bypasses_in_mock_mode or test_signature_rejects or test_signature_accepts or test_session_guard_unit or test_enqueue_call_site_signature or test_enqueue_receives_correct_kwargs or test_replay_same_session_id_is_idempotent or test_kill_switch_survives or test_kill_switch_works_without_redis or test_4_diagnostic_events or test_batch_key_formula or test_get_queue_singleton or test_get_queue_attaches or test_get_queue_degrades or test_get_sync_redis_client or TestProdStartupSecretsGate or TestDeployVerifySecretsGate or TestDeployVerifyEmitsStructuredJson or TestDeployVerifyHarnessExitCodes or test_payment_failed_dunning or TestDenylistFallback"
