@@ -36,6 +36,7 @@ dependencies = [
     # set, STRIPE_SECRET_KEY=sk_live_*, VAULT_ADDR=https://...). Mock
     # mode is the default and works without these.
     "hvac>=2.0; platform_python_implementation != 'GraalVM'",
+    "psycopg2-binary>=2.9.12",
 ]
 
 [project.optional-dependencies]

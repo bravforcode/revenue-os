@@ -3,13 +3,84 @@
 import { useEffect, useState } from "react";
 import { dashboard } from "@/lib/api";
 
+/**
+ * Backend shape of GET /api/dashboard/overview (see api/dashboard.py).
+ * All money is in minor units (cents/satang) — the adapter below converts
+ * to display units.
+ */
+interface BackendOverview {
+  promptpay: {
+    total_callbacks: number; successful: number; failed: number;
+    unmatched: number; total_revenue_cents: number;
+    pending_manual_review: number;
+  };
+  telegram: {
+    total_approvals_sent: number; approved: number; rejected: number;
+    pending: number; already_decided: number;
+  };
+  payouts: {
+    total_entries: number; total_payout_cents: number;
+    total_fee_cents: number; by_platform: Record<string, number>;
+  };
+  orders: {
+    total_orders: number; pending: number; paid: number;
+    processing: number; fulfilled: number; total_revenue_cents: number;
+  };
+  generated_at: string;
+}
+
 interface OverviewData {
-  period: { start: string; end: string };
+  generated_at: string;
   orders: { total: number; pending: number; paid: number; cancelled: number };
   revenue: { total_revenue: number; average_order_value: number };
   promptpay: { total: number; successful: number; failed: number; unmatched: number };
   approvals: { total: number; pending: number; approved: number; rejected: number; expired: number };
   payouts: { total_revenue: number; entries: number; platforms: Record<string, number> };
+}
+
+/**
+ * Adapt the backend overview payload to the view model this page renders.
+ * Field mapping:
+ *   orders.total     <- total_orders
+ *   orders.cancelled <- remainder (total - paid - pending - processing - fulfilled), floored at 0
+ *   revenue          <- total_revenue_cents / 100, avg over paid orders
+ *   approvals.*      <- telegram approval counters (expired is 0: backend has no expiry bucket)
+ *   payouts          <- payout cents / 100, platforms <- by_platform
+ */
+function adaptOverview(raw: BackendOverview): OverviewData {
+  const o = raw.orders;
+  const remainder = o.total_orders - o.paid - o.pending - o.processing - o.fulfilled;
+  return {
+    generated_at: raw.generated_at,
+    orders: {
+      total: o.total_orders,
+      pending: o.pending,
+      paid: o.paid,
+      cancelled: Math.max(0, remainder),
+    },
+    revenue: {
+      total_revenue: o.total_revenue_cents / 100,
+      average_order_value: o.paid > 0 ? o.total_revenue_cents / 100 / o.paid : 0,
+    },
+    promptpay: {
+      total: raw.promptpay.total_callbacks,
+      successful: raw.promptpay.successful,
+      failed: raw.promptpay.failed,
+      unmatched: raw.promptpay.unmatched,
+    },
+    approvals: {
+      total: raw.telegram.total_approvals_sent,
+      pending: raw.telegram.pending,
+      approved: raw.telegram.approved,
+      rejected: raw.telegram.rejected,
+      expired: 0,
+    },
+    payouts: {
+      total_revenue: raw.payouts.total_payout_cents / 100,
+      entries: raw.payouts.total_entries,
+      platforms: raw.payouts.by_platform,
+    },
+  };
 }
 
 function StatCard({
@@ -152,7 +223,7 @@ export default function DashboardPage() {
 
   useEffect(() => {
     dashboard.overview()
-      .then(setData)
+      .then((raw: BackendOverview) => setData(adaptOverview(raw)))
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
   }, []);
@@ -181,7 +252,7 @@ export default function DashboardPage() {
       <div>
         <h1 className="text-2xl font-bold text-gray-900">Dashboard</h1>
         <p className="text-sm text-gray-500">
-          {data.period.start} — {data.period.end}
+          All-time overview · updated {new Date(data.generated_at).toLocaleString()}
         </p>
       </div>
 

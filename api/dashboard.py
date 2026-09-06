@@ -72,7 +72,12 @@ async def dashboard_overview(
 
     All metrics are filtered by the optional date range (defaults to all-time).
     """
-    async with request.state.db_session as db:
+    # NOTE: uses get_db_session() directly (not request.state.db_session —
+    # no middleware sets that attribute, so the old form 500'd with
+    # AttributeError on every call).
+    from ..db import get_db_session
+
+    async with get_db_session() as db:
         pp = await _promptpay_stats(db, start_date, end_date)
         tg = await _telegram_stats(db, start_date, end_date)
         po = await _payout_stats(db, start_date, end_date)
