@@ -68,6 +68,22 @@ class TierPricingList(BaseModel):
     tiers: list[TierPricing]
 
 
+class RealModeStatus(BaseModel):
+    """Phase 7+ real-mode status for the 5 external integrations.
+
+    `real` = SDK client makes network calls (credentials present).
+    `mock` = mock client returns deterministic fixtures (no creds).
+
+    The dashboard renders a status banner like "3 of 5 integrations
+    live; Stripe is in mock mode" so operators know which paths are
+    actually hitting the live APIs vs serving fixtures.
+    """
+    integrations: dict[str, str]
+    real_count: int
+    mock_count: int
+    total: int
+
+
 # Phase 7+ tier descriptions (not in pricing.py — UI copy).
 _TIER_DESCRIPTIONS: dict[str, str] = {
     "diagnostic": (
@@ -107,6 +123,28 @@ async def list_sea_tiers() -> TierPricingList:
             description=_TIER_DESCRIPTIONS.get(name, ""),
         ))
     return TierPricingList(tiers=out)
+
+
+@router.get("/real_mode", response_model=RealModeStatus)
+async def real_mode_status() -> RealModeStatus:
+    """Return mock/real status for each external integration.
+
+    Public endpoint (no tenant gate): the dashboard renders this as a
+    status banner so operators know whether the deployed app is in
+    real-mode (network calls) or mock-mode (fixtures) per integration.
+
+    Public because (a) it leaks no secrets, only boolean state, and
+    (b) the dashboard needs it before the user is authed.
+    """
+    from revenue_os.services.sea.real_clients import summarize_real_mode
+
+    status = summarize_real_mode()
+    return RealModeStatus(
+        integrations=status,
+        real_count=sum(1 for v in status.values() if v == "real"),
+        mock_count=sum(1 for v in status.values() if v == "mock"),
+        total=len(status),
+    )
 
 
 def _build_pdf(report: Report) -> bytes:
