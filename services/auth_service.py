@@ -19,7 +19,7 @@ from pydantic import BaseModel, EmailStr
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models import AuditLog
+from ..models import AuditLog, User
 
 # ── Config ──────────────────────────────────────────────────────────────────
 
@@ -332,11 +332,51 @@ def has_role(user_role: str, required_role: str) -> bool:
 
 # ── Database operations (async, using in-memory store for standalone) ───────
 
-# In standalone mode, we store users in-memory + DB.
-# The _users dict is the source of truth for dev; production would use a
-# proper User table. For now we use a simple dict + audit log.
+# User persistence (migration 008): the DB row (models.User) is the source
+# of truth across restarts; _users_db remains as a read-through cache.
+# Rules:
+#   - Reads check the dict first (fast path; every existing test only
+#     touches the dict, so they keep passing unchanged), then fall back
+#     to a DB query and hydrate the dict on hit.
+#   - Writes update the dict AND upsert the DB row in the same session.
+#   - _load_users_from_db() hydrates the dict at boot (called by the
+#     startup bootstrap in api/main.py).
 
 _users_db: dict[str, dict] = {}  # email -> user dict
+
+
+def _user_row_to_dict(row: User) -> dict:
+    """Convert a User ORM row to the canonical user dict shape."""
+    return {
+        "id": str(row.id),
+        "email": row.email,
+        "name": row.name or row.email.split("@")[0],
+        "role": row.role,
+        "hashed_password": row.hashed_password,
+        "is_active": bool(row.is_active),
+        "tenant_id": row.tenant_id,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
+
+
+async def _load_users_from_db(db: AsyncSession) -> int:
+    """Hydrate _users_db from the User table. Returns rows loaded.
+
+    Called once at startup so accounts survive process restarts.
+    Never raises — a missing table (pre-008 DB) just loads zero rows
+    and the dict keeps whatever the test seeds put there.
+    """
+    try:
+        result = await db.execute(select(User))
+        n = 0
+        for row in result.scalars().all():
+            d = _user_row_to_dict(row)
+            _users_db[d["email"]] = d
+            n += 1
+        return n
+    except Exception as exc:
+        _denylist_logger.warning("user hydration from DB failed: %s", exc)
+        return 0
 
 
 # Phase 7+: in-memory membership store. Key: (tenant_id, user_id).
@@ -426,7 +466,11 @@ _seed_admin()
 
 
 async def create_user(db: AsyncSession, user_data: UserCreate) -> dict:
-    """Create a new user. Returns user dict (without password)."""
+    """Create a new user. Returns user dict (without password).
+
+    Writes the dict cache AND upserts the DB row in the same session,
+    so the account survives process restarts.
+    """
     if user_data.email in _users_db:
         raise ValueError(f"User {user_data.email} already exists")
 
@@ -442,6 +486,29 @@ async def create_user(db: AsyncSession, user_data: UserCreate) -> dict:
     }
     _users_db[user_data.email] = user
 
+    # Persist the row (upsert by email so a re-seed after a dict wipe
+    # cannot create a duplicate unique violation). The row reuses the
+    # SAME id as the dict entry — otherwise get_user_by_id() can never
+    # find it after a restart.
+    from uuid import UUID as _UUID
+
+    existing = await db.scalar(select(User).where(User.email == user_data.email))
+    if existing is None:
+        db.add(User(
+            id=_UUID(user_id),
+            email=user_data.email,
+            name=user["name"],
+            hashed_password=user["hashed_password"],
+            role=user_data.role,
+            is_active=True,
+        ))
+    else:
+        existing.hashed_password = user["hashed_password"]
+        existing.role = user_data.role
+        existing.is_active = True
+        existing.name = user["name"]
+        user["id"] = str(existing.id)
+
     # Audit log
     db.add(AuditLog(
         event_type="auth.user.created",
@@ -455,9 +522,19 @@ async def create_user(db: AsyncSession, user_data: UserCreate) -> dict:
 
 
 async def authenticate_user(db: AsyncSession, email: str, password: str) -> dict | None:
-    """Authenticate user by email + password. Returns user dict or None."""
+    """Authenticate user by email + password. Returns user dict or None.
+
+    Dict fast path first; DB fallback hydrates the dict (covers fresh
+    boots where the dict is empty but the row exists).
+    """
     user = _users_db.get(email)
-    if not user or not user.get("is_active"):
+    if user is None:
+        row = await db.scalar(select(User).where(User.email == email))
+        if row is None:
+            return None
+        user = _user_row_to_dict(row)
+        _users_db[email] = user
+    if not user.get("is_active"):
         return None
     if not verify_password(password, user["hashed_password"]):
         # Audit failed login
@@ -472,11 +549,23 @@ async def authenticate_user(db: AsyncSession, email: str, password: str) -> dict
 
 
 async def get_user_by_id(user_id: str) -> dict | None:
-    """Get user by ID."""
+    """Get user by ID. Dict fast path, DB fallback (own session)."""
     for user in _users_db.values():
         if user["id"] == user_id:
             return {k: v for k, v in user.items() if k != "hashed_password"}
-    return None
+    from uuid import UUID as _UUID
+
+    from ..db import get_db_session
+    try:
+        async with get_db_session() as session:
+            row = await session.scalar(select(User).where(User.id == _UUID(user_id)))
+    except Exception:
+        return None
+    if row is None:
+        return None
+    d = _user_row_to_dict(row)
+    _users_db[d["email"]] = d
+    return {k: v for k, v in d.items() if k != "hashed_password"}
 
 
 # Spec L237-239: tenant ownership MUST be resolved from a server-side
@@ -508,11 +597,21 @@ def get_tenant_for_user(user_id: str) -> tuple[str, str, str] | None:
 
 
 async def get_user_by_email(email: str) -> dict | None:
-    """Get user by email."""
+    """Get user by email. Dict fast path, DB fallback (own session)."""
     user = _users_db.get(email)
     if user:
         return {k: v for k, v in user.items() if k != "hashed_password"}
-    return None
+    from ..db import get_db_session
+    try:
+        async with get_db_session() as session:
+            row = await session.scalar(select(User).where(User.email == email))
+    except Exception:
+        return None
+    if row is None:
+        return None
+    d = _user_row_to_dict(row)
+    _users_db[email] = d
+    return {k: v for k, v in d.items() if k != "hashed_password"}
 
 
 async def list_users() -> list[dict]:
@@ -521,13 +620,16 @@ async def list_users() -> list[dict]:
 
 
 async def update_user_role(db: AsyncSession, user_id: str, new_role: str) -> dict | None:
-    """Update a user's role (admin only)."""
+    """Update a user's role (admin only). Writes dict + DB row."""
     if new_role not in ROLE_HIERARCHY:
         raise ValueError(f"Invalid role: {new_role}")
     for user in _users_db.values():
         if user["id"] == user_id:
             old_role = user["role"]
             user["role"] = new_role
+            row = await db.scalar(select(User).where(User.email == user["email"]))
+            if row is not None:
+                row.role = new_role
             db.add(AuditLog(
                 event_type="auth.role.changed",
                 object_type="user",
@@ -541,10 +643,13 @@ async def update_user_role(db: AsyncSession, user_id: str, new_role: str) -> dic
 
 
 async def deactivate_user(db: AsyncSession, user_id: str) -> bool:
-    """Deactivate a user (admin only)."""
+    """Deactivate a user (admin only). Writes dict + DB row."""
     for user in _users_db.values():
         if user["id"] == user_id:
             user["is_active"] = False
+            row = await db.scalar(select(User).where(User.email == user["email"]))
+            if row is not None:
+                row.is_active = False
             db.add(AuditLog(
                 event_type="auth.user.deactivated",
                 object_type="user",

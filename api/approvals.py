@@ -23,7 +23,10 @@ from sqlalchemy import func, select
 from ..db import get_db_session
 from ..enums import ApprovalStatus
 from ..models import Approval
-from ..services.approval_service import ApprovalService
+from ..services.approval_service import (
+    ApprovalService,
+    _auto_approve_allowlist,
+)
 from .deps import require_role
 
 router = APIRouter(prefix="/api/approvals", tags=["approvals"])
@@ -88,6 +91,22 @@ async def list_approvals(
         )
         items = result.scalars().all()
         return {"approvals": [_serialize(a) for a in items], "total": len(items), "count": total}
+
+
+@router.get("/policy")
+async def auto_approve_policy(
+    current_user: dict = Depends(require_role("viewer")),
+):
+    """Show the live auto-approval policy (which object types / agents
+    skip the human queue). Values come from env; empty lists mean the
+    policy is disabled and everything waits for a human."""
+    obj_types = sorted(_auto_approve_allowlist("AUTO_APPROVE_OBJECT_TYPES"))
+    agents = sorted(_auto_approve_allowlist("AUTO_APPROVE_AGENTS"))
+    return {
+        "enabled": bool(obj_types or agents),
+        "object_types": obj_types,
+        "agents": agents,
+    }
 
 
 @router.post("/{approval_id}/approve")

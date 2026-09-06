@@ -26,12 +26,53 @@ from .enums import (
     AgentType, BWCPMessageType, ValueType, AutonomyMode, RuleType,
     ChannelType, SupplierStatus, AffiliateStatus,
 )
-
-
 # ══════════════════════════════════════════════════════════════════
-# AUTH MODELS - JWT Token Denylist
-
-class TokenRevocation(Base):
+# AUTH MODELS - JWT Token Denylist
+
+
+
+class User(Base):
+
+    """User accounts - persisted credentials for dashboard + API auth.
+
+    Added in migration 008 (previously the standalone user store was an
+    in-memory dict in services/auth_service.py, which lost every account
+    on process restart). The dict remains as a read-through cache for
+    tests; the DB row is the source of truth across restarts.
+    """
+
+    __tablename__ = "revenue_os_users"
+
+    __table_args__ = (
+
+        UniqueConstraint("email", name="uq_users_email"),
+
+        Index("ix_users_role", "role"),
+
+    )
+
+
+
+    id = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+
+    email = mapped_column(String(320), nullable=False)
+
+    name = mapped_column(String(255), nullable=True)
+
+    hashed_password = mapped_column(String(255), nullable=False)
+
+    role = mapped_column(String(50), nullable=False, default="viewer")
+
+    is_active = mapped_column(Boolean, nullable=False, default=True)
+
+    tenant_id = mapped_column(String(64), nullable=True)
+
+    created_at = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    updated_at = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class TokenRevocation(Base):
     """JWT token denylist - tracks revoked JTIs for logout/kill-switch."""
     __tablename__ = "revenue_os_token_revocations"
     __table_args__ = (

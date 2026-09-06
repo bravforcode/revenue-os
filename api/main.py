@@ -236,10 +236,18 @@ def _bootstrap_admin_user() -> None:
         from graxia.packages.revenue_os.db import get_db_session
         from graxia.packages.revenue_os.services.auth_service import (
             UserCreate,
+            _load_users_from_db,
             create_user,
         )
 
         async with get_db_session() as session:
+            # Hydrate the in-memory cache from persisted rows FIRST so a
+            # restart finds existing accounts (otherwise create_user
+            # below would raise ValueError on the duplicate email and,
+            # worse, a post-restart login would 401 until re-seeded).
+            loaded = await _load_users_from_db(session)
+            if loaded:
+                logger.info("bootstrap hydrated %d user(s) from DB", loaded)
             try:
                 user = await create_user(
                     session,
