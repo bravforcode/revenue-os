@@ -35,7 +35,7 @@ dependencies = [
     # the operator flips env from mock to real (e.g. SHOPIFY_API_KEY
     # set, STRIPE_SECRET_KEY=sk_live_*, VAULT_ADDR=https://...). Mock
     # mode is the default and works without these.
-    "hvac>=2.0; platform.python_implementation() != 'GraalVM'",
+    "hvac>=2.0; platform_python_implementation != 'GraalVM'",
 ]
 
 [project.optional-dependencies]

@@ -219,7 +219,11 @@ export const oauthClients = {
 };
 
 // ─── Health ────────────────────────────────────────────
+// Backend mounts the health router at root (no /api prefix):
+//   GET /health  → liveness (always 200 when the process is up)
+//   GET /ready   → readiness gate (200 only when DB + Redis + env +
+//                  audit chain + alembic head are all healthy, else 503)
 export const health = {
-  check: () => request<any>("/api/health"),
-  deep: () => request<any>("/api/health/deep"),
+  check: () => request<any>("/health"),
+  deep: () => request<any>("/ready"),
 };
