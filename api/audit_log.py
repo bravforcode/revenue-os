@@ -3,14 +3,11 @@ Audit Log Viewer API — query system audit trail.
 """
 from __future__ import annotations
 
-from typing import Optional
-
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import select, func
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import func, select
 
 from ..models import AuditLog
-from .deps import get_current_user, require_role
+from .deps import require_role
 
 router = APIRouter(prefix="/api/audit", tags=["audit"])
 
@@ -29,9 +26,9 @@ def _serialize(a: AuditLog) -> dict:
 
 @router.get("")
 async def list_audit_logs(
-    event_type: Optional[str] = None,
-    object_type: Optional[str] = None,
-    search: Optional[str] = None,
+    event_type: str | None = None,
+    object_type: str | None = None,
+    search: str | None = None,
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
     current_user: dict = Depends(require_role("viewer")),

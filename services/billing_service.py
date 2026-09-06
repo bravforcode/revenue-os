@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import os
 from datetime import datetime
-from typing import Optional
 from uuid import UUID
 
 import stripe
@@ -117,7 +116,7 @@ class BillingService:
         return sub
 
     @staticmethod
-    async def handle_subscription_deleted(db: AsyncSession, stripe_sub: dict) -> Optional[Subscription]:
+    async def handle_subscription_deleted(db: AsyncSession, stripe_sub: dict) -> Subscription | None:
         """Webhook: customer.subscription.deleted → mark local row canceled."""
         sid = stripe_sub.get("id")
         if not sid:
@@ -134,7 +133,7 @@ class BillingService:
         return sub
 
     @staticmethod
-    async def handle_subscription_created(db: AsyncSession, stripe_sub: dict) -> Optional[Subscription]:
+    async def handle_subscription_created(db: AsyncSession, stripe_sub: dict) -> Subscription | None:
         """Webhook: customer.subscription.created → mirror row (idempotent)."""
         sid = stripe_sub.get("id")
         if not sid:

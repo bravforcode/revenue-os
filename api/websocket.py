@@ -17,18 +17,16 @@ Security:
 from __future__ import annotations
 
 import asyncio
-import json
-from typing import Optional
 
-from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 import structlog
+from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 
-from ..services.auth_service import decode_token
 from ..core.notifications import (
-    get_notification_manager,
-    CHANNELS,
     ALL_CHANNELS,
+    CHANNELS,
+    get_notification_manager,
 )
+from ..services.auth_service import decode_token
 
 logger = structlog.get_logger()
 
@@ -39,7 +37,7 @@ router = APIRouter(tags=["websocket"])
 async def websocket_notifications(
     websocket: WebSocket,
     token: str = Query(...),
-    channels: Optional[str] = Query(None),  # comma-separated
+    channels: str | None = Query(None),  # comma-separated
 ):
     """
     WebSocket endpoint for real-time notifications.
@@ -55,7 +53,7 @@ async def websocket_notifications(
         return
 
     user_id = payload.get("sub", "unknown")
-    user_email = payload.get("email", "")
+    payload.get("email", "")
 
     # Parse requested channels
     if channels:
@@ -155,6 +153,7 @@ async def _heartbeat_loop(websocket: WebSocket) -> None:
 # ── Stats endpoint ────────────────────────────────────────────────────────
 
 from fastapi import APIRouter, Depends
+
 from ..api.deps import get_current_user
 
 stats_router = APIRouter(prefix="/ws", tags=["websocket"])

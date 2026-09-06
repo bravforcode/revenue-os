@@ -3,14 +3,12 @@ Webhook Event Log API — view, search, retry webhook events.
 """
 from __future__ import annotations
 
-from typing import Optional
-
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select, func
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models import WebhookEvent, AuditLog
-from .deps import get_current_user, require_role
+from ..models import AuditLog, WebhookEvent
+from .deps import require_role
 
 router = APIRouter(prefix="/api/webhooks/log", tags=["webhook-logs"])
 
@@ -34,11 +32,11 @@ def _serialize(w: WebhookEvent) -> dict:
 
 @router.get("")
 async def list_webhook_events(
-    provider: Optional[str] = None,
-    event_type: Optional[str] = None,
-    status_filter: Optional[str] = Query(None, alias="status"),
-    processed: Optional[bool] = None,
-    has_error: Optional[bool] = None,
+    provider: str | None = None,
+    event_type: str | None = None,
+    status_filter: str | None = Query(None, alias="status"),
+    processed: bool | None = None,
+    has_error: bool | None = None,
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
     current_user: dict = Depends(require_role("viewer")),

@@ -37,7 +37,7 @@ async def promptpay_callback(
     try:
         body = json.loads(raw_body)
     except json.JSONDecodeError:
-        raise HTTPException(status_code=400, detail="Invalid JSON")
+        raise HTTPException(status_code=400, detail="Invalid JSON") from None
 
     async with request.state.db_session as db:
         result = await handle_promptpay_callback(db, body)

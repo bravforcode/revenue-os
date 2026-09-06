@@ -5,9 +5,7 @@ POST /api/payouts/csv              — import payout CSVs for multiple platforms
 """
 from __future__ import annotations
 
-from typing import Optional
-
-from fastapi import APIRouter, HTTPException, UploadFile, File, Form
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from ..enums import ChannelType
@@ -27,7 +25,7 @@ class PayoutCsvResponse(BaseModel):
     matched: int = 0
     created: int = 0
     skipped: int = 0
-    error: Optional[str] = None
+    error: str | None = None
 
 
 class PayoutCsvBatchRequest(BaseModel):
@@ -64,13 +62,13 @@ async def import_payout_csv_endpoint(
     try:
         csv_content = raw.decode("utf-8-sig")  # handles BOM
     except UnicodeDecodeError:
-        raise HTTPException(status_code=400, detail="File must be UTF-8 encoded CSV")
+        raise HTTPException(status_code=400, detail="File must be UTF-8 encoded CSV") from None
 
     # Validate first (parse only)
     try:
         rows = parse_payout_csv(csv_content, platform)
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     if not rows:
         return PayoutCsvResponse(platform=platform, matched=0, created=0, skipped=0)
@@ -101,7 +99,7 @@ async def import_payout_csv_batch_endpoint(
     try:
         csv_content = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
-        raise HTTPException(status_code=400, detail="File must be UTF-8 encoded CSV")
+        raise HTTPException(status_code=400, detail="File must be UTF-8 encoded CSV") from None
 
     # Parse as generic CSV to check for platform column
     import csv
@@ -162,12 +160,12 @@ async def preview_payout_csv(
     try:
         csv_content = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
-        raise HTTPException(status_code=400, detail="File must be UTF-8 encoded CSV")
+        raise HTTPException(status_code=400, detail="File must be UTF-8 encoded CSV") from None
 
     try:
         rows = parse_payout_csv(csv_content, platform)
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     return {
         "platform": platform,

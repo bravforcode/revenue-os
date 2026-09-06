@@ -10,8 +10,7 @@ from __future__ import annotations
 
 import os
 import time
-from datetime import datetime, timedelta, timezone
-from typing import Optional
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import bcrypt
@@ -83,7 +82,7 @@ class UserRole:
 class UserCreate(BaseModel):
     email: EmailStr
     password: str
-    name: Optional[str] = None
+    name: str | None = None
     role: str = UserRole.VIEWER
 
 
@@ -155,7 +154,7 @@ def create_refresh_token(user_id: str, email: str, role: str) -> str:
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
 
-def decode_token(token: str) -> Optional[dict]:
+def decode_token(token: str) -> dict | None:
     """Decode and validate JWT token. Returns payload or None."""
     try:
         payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
@@ -181,7 +180,6 @@ def create_token_pair(user_id: str, email: str, role: str) -> dict:
 # Redis-backed denylist for multi-worker safety.
 # Falls back to DB-only when Redis is unavailable.
 
-import time as _time
 import logging as _log
 
 _denylist_logger = _log.getLogger(__name__ + '.denylist')
@@ -254,15 +252,16 @@ async def is_token_revoked(jti):
     # Slow path: DB (graceful degradation: on connectivity failure
     # fall back to the in-memory result so callers see a bool, never
     # an exception — api/deps.py already treats False as fail-open).
-    from ..models import TokenRevocation
+    from datetime import datetime as _dt
+
     from ..db import get_db_session
-    from datetime import datetime as _dt, timezone as _tz
+    from ..models import TokenRevocation
     try:
         async with get_db_session() as session:
             result = await session.execute(
                 select(TokenRevocation).where(
                     TokenRevocation.jti == jti,
-                    TokenRevocation.expires_at > _dt.now(_tz.utc),
+                    TokenRevocation.expires_at > _dt.now(UTC),
                 )
             )
             revoked = result.scalar_one_or_none() is not None
@@ -282,11 +281,10 @@ async def is_token_revoked(jti):
 
 
 async def revoke_token_jti(jti, user_id=None, reason='logout', expires_at=None):
-    from ..models import TokenRevocation
     from ..db import get_db_session
+    from ..models import TokenRevocation
     if expires_at is None:
-        from datetime import timezone as _tz
-        expires_at = datetime.now(_tz.utc) + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
+        expires_at = datetime.now(UTC) + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
     # In-memory fallback first: sticks even when DB+Redis are both down.
     try:
         _denylist_memory[jti] = expires_at.timestamp()
@@ -302,7 +300,7 @@ async def revoke_token_jti(jti, user_id=None, reason='logout', expires_at=None):
     r = await _get_redis()
     if r is not None:
         try:
-            ttl = max(1, int((expires_at - datetime.now(timezone.utc)).total_seconds()))
+            ttl = max(1, int((expires_at - datetime.now(UTC)).total_seconds()))
             await r.setex(f'revoke:{jti}', min(ttl, 86400), '1')
             await r.delete(f'revoke_ok:{jti}')
         except Exception:
@@ -315,13 +313,15 @@ async def revoke_token_jti(jti, user_id=None, reason='logout', expires_at=None):
 
 async def cleanup_expired_revocations():
     """Delete expired TokenRevocation rows. Returns count deleted."""
-    from ..models import TokenRevocation
-    from ..db import get_db_session
+    from datetime import datetime as _dt
+
     from sqlalchemy import delete
-    from datetime import datetime as _dt, timezone as _tz
+
+    from ..db import get_db_session
+    from ..models import TokenRevocation
     async with get_db_session() as session:
         result = await session.execute(
-            delete(TokenRevocation).where(TokenRevocation.expires_at < _dt.now(_tz.utc))
+            delete(TokenRevocation).where(TokenRevocation.expires_at < _dt.now(UTC))
         )
         await session.commit()
         return result.rowcount
@@ -382,7 +382,7 @@ def list_memberships_for_tenant(tenant_id: str) -> list[dict]:
     ]
 
 
-def get_tenant_owner_email(tenant_id: str) -> Optional[str]:
+def get_tenant_owner_email(tenant_id: str) -> str | None:
     """Return the email of the user with role='tenant_owner' for the tenant.
 
     The lookup walks _memberships_db (in-memory) for tests + the dev DB.
@@ -418,7 +418,7 @@ def _seed_admin():
             "role": UserRole.ADMIN,
             "hashed_password": hash_password("admin123"),
             "is_active": True,
-            "created_at": datetime.now(timezone.utc).isoformat(),
+            "created_at": datetime.now(UTC).isoformat(),
         }
 
 
@@ -438,7 +438,7 @@ async def create_user(db: AsyncSession, user_data: UserCreate) -> dict:
         "role": user_data.role,
         "hashed_password": hash_password(user_data.password),
         "is_active": True,
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(UTC).isoformat(),
     }
     _users_db[user_data.email] = user
 
@@ -454,7 +454,7 @@ async def create_user(db: AsyncSession, user_data: UserCreate) -> dict:
     return {k: v for k, v in user.items() if k != "hashed_password"}
 
 
-async def authenticate_user(db: AsyncSession, email: str, password: str) -> Optional[dict]:
+async def authenticate_user(db: AsyncSession, email: str, password: str) -> dict | None:
     """Authenticate user by email + password. Returns user dict or None."""
     user = _users_db.get(email)
     if not user or not user.get("is_active"):
@@ -471,7 +471,7 @@ async def authenticate_user(db: AsyncSession, email: str, password: str) -> Opti
     return {k: v for k, v in user.items() if k != "hashed_password"}
 
 
-async def get_user_by_id(user_id: str) -> Optional[dict]:
+async def get_user_by_id(user_id: str) -> dict | None:
     """Get user by ID."""
     for user in _users_db.values():
         if user["id"] == user_id:
@@ -485,7 +485,7 @@ async def get_user_by_id(user_id: str) -> Optional[dict]:
 # to a real membership table once the user model grows a `tenant_id` field.
 #
 # Returns (tenant_id, tenant_name, plan) or None when the user has no tenant.
-def get_tenant_for_user(user_id: str) -> Optional[tuple[str, str, str]]:
+def get_tenant_for_user(user_id: str) -> tuple[str, str, str] | None:
     """Server-side tenant resolution. The JWT carries only the user identity;
     the tenant comes from this function. Empty result means no tenant context
     — the middleware will then reject any request that asserted X-Tenant-Id.
@@ -507,7 +507,7 @@ def get_tenant_for_user(user_id: str) -> Optional[tuple[str, str, str]]:
     )
 
 
-async def get_user_by_email(email: str) -> Optional[dict]:
+async def get_user_by_email(email: str) -> dict | None:
     """Get user by email."""
     user = _users_db.get(email)
     if user:
@@ -520,7 +520,7 @@ async def list_users() -> list[dict]:
     return [{k: v for k, v in u.items() if k != "hashed_password"} for u in _users_db.values()]
 
 
-async def update_user_role(db: AsyncSession, user_id: str, new_role: str) -> Optional[dict]:
+async def update_user_role(db: AsyncSession, user_id: str, new_role: str) -> dict | None:
     """Update a user's role (admin only)."""
     if new_role not in ROLE_HIERARCHY:
         raise ValueError(f"Invalid role: {new_role}")
@@ -556,7 +556,7 @@ async def deactivate_user(db: AsyncSession, user_id: str) -> bool:
     return False
 
 
-async def refresh_access_token(refresh_token: str) -> Optional[dict]:
+async def refresh_access_token(refresh_token: str) -> dict | None:
     """Refresh an access token using a valid refresh token."""
     payload = decode_token(refresh_token)
     if not payload or payload.get("type") != "refresh":

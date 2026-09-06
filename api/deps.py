@@ -12,10 +12,8 @@ Usage:
 """
 from __future__ import annotations
 
-from typing import Optional
-
 from fastapi import Depends, HTTPException, status
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from ..services.auth_service import decode_token, get_user_by_id, has_role, is_token_revoked
 
@@ -24,7 +22,7 @@ bearer_scheme = HTTPBearer(auto_error=False)
 
 
 async def get_current_user(
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ) -> dict:
     """Extract and validate current user from JWT Bearer token.
 
@@ -41,23 +39,23 @@ async def get_current_user(
             detail="Missing authentication token",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    
+
     token = credentials.credentials
     payload = decode_token(token)
-    
+
     if payload is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired token",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    
+
     if payload.get("type") != "access":
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid token type",
         )
-    
+
     # --- Denylist check (multi-worker safe via Redis) ---
     jti = payload.get("jti")
     if jti:
@@ -81,18 +79,18 @@ async def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User not found or deactivated",
         )
-    
+
     return user
 
 
 def require_role(required_role: str):
     """Dependency factory that requires a minimum role level.
-    
+
     Usage:
         @router.get("/admin")
         async def admin_only(user=Depends(require_role("admin"))):
             ...
-    
+
     Role hierarchy: viewer < manager < admin
     """
     async def _check(current_user: dict = Depends(get_current_user)) -> dict:
@@ -107,8 +105,8 @@ def require_role(required_role: str):
 
 
 async def get_optional_user(
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
-) -> Optional[dict]:
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+) -> dict | None:
     """Optional auth — returns user if token present and valid, None otherwise."""
     if credentials is None:
         return None

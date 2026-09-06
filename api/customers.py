@@ -3,34 +3,32 @@ Customer Management API — CRUD, search, cross-platform identity.
 """
 from __future__ import annotations
 
-from typing import Optional
-
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, EmailStr
-from sqlalchemy import select, or_
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models import Customer, AuditLog
-from ..services.customer_identity import customer_profile
-from .deps import get_current_user, require_role
 from ..core.tenant import filter_by_tenant, set_tenant_on_instance
+from ..models import AuditLog, Customer
+from ..services.customer_identity import customer_profile
+from .deps import require_role
 
 router = APIRouter(prefix="/api/customers", tags=["customers"])
 
 
 class CustomerCreate(BaseModel):
     email: EmailStr
-    name: Optional[str] = None
-    stripe_customer_id: Optional[str] = None
-    tags: Optional[list] = None
-    notes: Optional[str] = None
+    name: str | None = None
+    stripe_customer_id: str | None = None
+    tags: list | None = None
+    notes: str | None = None
 
 
 class CustomerUpdate(BaseModel):
-    name: Optional[str] = None
-    tags: Optional[list] = None
-    notes: Optional[str] = None
-    stripe_customer_id: Optional[str] = None
+    name: str | None = None
+    tags: list | None = None
+    notes: str | None = None
+    stripe_customer_id: str | None = None
 
 
 def _serialize(c: Customer) -> dict:
@@ -50,8 +48,8 @@ def _serialize(c: Customer) -> dict:
 
 @router.get("")
 async def list_customers(
-    search: Optional[str] = None,
-    tag: Optional[str] = None,
+    search: str | None = None,
+    tag: str | None = None,
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     current_user: dict = Depends(require_role("viewer")),

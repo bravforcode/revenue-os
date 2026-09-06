@@ -10,12 +10,10 @@ Security:
 """
 from __future__ import annotations
 
-import hashlib
 import hmac
 import json
 import os
-from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any
 
 import httpx
 import structlog
@@ -63,7 +61,7 @@ def verify_telegram_update(body: bytes, signature: str) -> bool:
 class TelegramClient:
     """Thin wrapper around Telegram Bot API for sending messages."""
 
-    def __init__(self, http_client: Optional[httpx.AsyncClient] = None):
+    def __init__(self, http_client: httpx.AsyncClient | None = None):
         self._http = http_client or httpx.AsyncClient(timeout=10.0)
         self._token = _bot_token()
 
@@ -72,7 +70,7 @@ class TelegramClient:
         return f"{TELEGRAM_API}/bot{self._token}"
 
     async def send_message(self, chat_id: str | int, text: str,
-                           reply_markup: Optional[dict] = None) -> dict:
+                           reply_markup: dict | None = None) -> dict:
         """Send a text message to a chat."""
         if not self._token:
             raise RuntimeError("TELEGRAM_BOT_TOKEN not configured")
@@ -136,7 +134,7 @@ def _telegram_user_map() -> dict[str, str]:
 def _reverse_user_map() -> dict[str, str]:
     return {v: k for k, v in _telegram_user_map().items()}
 
-def get_telegram_chat_id_for_email(email: str) -> Optional[str]:
+def get_telegram_chat_id_for_email(email: str) -> str | None:
     return _reverse_user_map().get(email)
 
 
@@ -145,7 +143,7 @@ def get_telegram_chat_id_for_email(email: str) -> Optional[str]:
 async def notify_approval_via_telegram(
     db: AsyncSession,
     approval: Approval,
-    client: Optional[TelegramClient] = None,
+    client: TelegramClient | None = None,
 ) -> dict:
     """Send a Telegram approval notification for a pending Approval record."""
     client = client or TelegramClient()
@@ -175,7 +173,7 @@ async def notify_approval_via_telegram(
         return {"sent": False, "reason": f"error: {exc}"}
 
 
-def _find_approval_recipient_email(approval: Approval) -> Optional[str]:
+def _find_approval_recipient_email(approval: Approval) -> str | None:
     user_map = _telegram_user_map()
     if user_map:
         return next(iter(user_map.values()))
@@ -188,7 +186,7 @@ async def handle_telegram_update(
     db: AsyncSession,
     body: dict,
     *,
-    client: Optional[TelegramClient] = None,
+    client: TelegramClient | None = None,
 ) -> dict:
     """Process an inbound Telegram Bot update.
 

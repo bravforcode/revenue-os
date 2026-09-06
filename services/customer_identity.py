@@ -1,15 +1,13 @@
 """Cross-platform customer identity — unify buyers across channels by email."""
 from __future__ import annotations
 
-from typing import Optional
-
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import Order
 
 
-async def customer_profile(db: AsyncSession, email: str) -> Optional[dict]:
+async def customer_profile(db: AsyncSession, email: str) -> dict | None:
     """All orders for an email across platforms: totals + per-platform split."""
     orders = (await db.execute(
         select(Order).where(Order.customer_email == email)

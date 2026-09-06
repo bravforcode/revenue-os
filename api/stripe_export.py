@@ -7,13 +7,11 @@ from __future__ import annotations
 
 import io
 from datetime import date
-from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from ..enums import ChannelType
 from ..finance.stripe_export import (
     SUPPORTED_PLATFORMS,
     export_payout_csv,
@@ -34,9 +32,9 @@ class PayoutExportSummaryResponse(BaseModel):
 @router.get("/payouts/export/{platform}")
 async def export_payout_csv_endpoint(
     platform: str,
-    start_date: Optional[date] = Query(None, description="Start date (inclusive), YYYY-MM-DD"),
-    end_date: Optional[date] = Query(None, description="End date (exclusive), YYYY-MM-DD"),
-    entry_type: Optional[str] = Query(None, description="Filter by entry type: payout, fee, charge, refund, adjustment"),
+    start_date: date | None = Query(None, description="Start date (inclusive), YYYY-MM-DD"),
+    end_date: date | None = Query(None, description="End date (exclusive), YYYY-MM-DD"),
+    entry_type: str | None = Query(None, description="Filter by entry type: payout, fee, charge, refund, adjustment"),
     request=None,
 ):
     """Download a CSV export of ledger entries for a platform.
@@ -60,7 +58,7 @@ async def export_payout_csv_endpoint(
                 entry_type=entry_type,
             )
         except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc))
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     # Build filename with date range
     filename_parts = [f"payout_{platform}"]
@@ -85,8 +83,8 @@ async def export_payout_csv_endpoint(
 @router.get("/payouts/export/{platform}/summary", response_model=PayoutExportSummaryResponse)
 async def export_payout_summary_endpoint(
     platform: str,
-    start_date: Optional[date] = Query(None),
-    end_date: Optional[date] = Query(None),
+    start_date: date | None = Query(None),
+    end_date: date | None = Query(None),
     request=None,
 ):
     """Get a summary of ledger entries for a platform (counts, totals by type).
@@ -108,6 +106,6 @@ async def export_payout_summary_endpoint(
                 end_date=end_date,
             )
         except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc))
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     return PayoutExportSummaryResponse(**summary)

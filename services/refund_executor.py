@@ -6,13 +6,13 @@ Idempotent: a Refund that already has a platform_refund_id is never re-executed
 from __future__ import annotations
 
 import os
+from datetime import datetime
 
+import stripe
 import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-import stripe
-from datetime import datetime
 from ..enums import IncidentSeverity, RefundStatus
 from ..models import IncidentEvent, Order, Refund
 from ..services.kill_switch import ensure_money_ops_allowed

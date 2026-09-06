@@ -14,36 +14,29 @@ from __future__ import annotations
 
 import json
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, EmailStr
-from typing import Optional
-import urllib.parse
 
+from ..db import get_db_session
+from ..services.auth_service import _users_db
 from ..services.oauth2_service import (
     AuthorizationRequest,
     TokenExchangeRequest,
-    compute_code_challenge,
     create_authorization_code,
+    db_is_token_revoked,
+    db_list_clients,
+    # DB-backed async helpers
+    db_register_client,
+    db_revoke_token,
     exchange_code_for_tokens,
     get_pending_consent,
     introspect_token,
-    is_token_revoked,
-    register_oauth_client,
-    revoke_token,
     store_pending_consent,
     validate_authorization_request,
     validate_client,
-    # DB-backed async helpers
-    db_register_client,
-    db_list_clients,
-    db_validate_client,
-    db_revoke_token,
-    db_is_token_revoked,
 )
-from ..services.auth_service import authenticate_user, _users_db, decode_token
 from .deps import get_current_user
-from ..db import get_db_session
 
 router = APIRouter(prefix="/oauth", tags=["oauth2"])
 
@@ -61,8 +54,8 @@ class TokenRequest(BaseModel):
     code: str
     redirect_uri: str
     client_id: str
-    client_secret: Optional[str] = None
-    code_verifier: Optional[str] = None
+    client_secret: str | None = None
+    code_verifier: str | None = None
 
 
 class IntrospectRequest(BaseModel):
@@ -89,7 +82,7 @@ async def oauth_authorize_get(
     redirect_uri: str = Query(...),
     scope: str = Query("read"),
     state: str = Query(...),
-    code_challenge: Optional[str] = Query(None),
+    code_challenge: str | None = Query(None),
     code_challenge_method: str = Query("S256"),
 ):
     """

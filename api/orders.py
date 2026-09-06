@@ -2,20 +2,19 @@
 Revenue OS — Orders API
 Production-ready order management with idempotency
 """
-from decimal import Decimal
-from typing import List, Optional
-from uuid import UUID, uuid4
 from datetime import datetime
+from decimal import Decimal
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_, or_, desc, func
 from pydantic import BaseModel, Field
+from sqlalchemy import and_, desc, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..db import get_db
-from ..models import Order, Product
-from ..enums import OrderStatus
 from ..core.tenant import filter_by_tenant, get_current_tenant, set_tenant_on_instance
+from ..db import get_db
+from ..enums import OrderStatus
+from ..models import Order
 from .deps import get_current_user, require_role
 
 router = APIRouter()
@@ -25,24 +24,24 @@ class OrderLineItemCreate(BaseModel):
     product_id: UUID
     quantity: int = Field(gt=0)
     unit_price: Decimal = Field(gt=0, decimal_places=2)
-    metadata: Optional[dict] = None
+    metadata: dict | None = None
 
 class OrderCreate(BaseModel):
     platform: str = Field(..., description="stripe | gumroad | paypal | manual")
     platform_order_id: str
     customer_email: str
-    customer_name: Optional[str] = None
+    customer_name: str | None = None
     currency: str = Field(default="USD", min_length=3, max_length=3)
-    line_items: List[OrderLineItemCreate]
-    idempotency_key: Optional[str] = None
-    metadata: Optional[dict] = None
+    line_items: list[OrderLineItemCreate]
+    idempotency_key: str | None = None
+    metadata: dict | None = None
 
 class OrderResponse(BaseModel):
     id: UUID
     platform: str
     platform_order_id: str
     customer_email: str
-    customer_name: Optional[str]
+    customer_name: str | None
     amount_cents: int
     currency: str
     status: OrderStatus
@@ -52,12 +51,12 @@ class OrderResponse(BaseModel):
         from_attributes = True
 
 class OrderUpdate(BaseModel):
-    status: Optional[OrderStatus] = None
-    customer_email: Optional[str] = None
-    metadata: Optional[dict] = None
+    status: OrderStatus | None = None
+    customer_email: str | None = None
+    metadata: dict | None = None
 
 class OrderListResponse(BaseModel):
-    orders: List[OrderResponse]
+    orders: list[OrderResponse]
     total: int
     page: int
     page_size: int
@@ -160,11 +159,11 @@ async def create_order(
 
 @router.get("/", response_model=OrderListResponse)
 async def list_orders(
-    status: Optional[OrderStatus] = None,
-    platform: Optional[str] = None,
-    customer_email: Optional[str] = None,
-    start_date: Optional[datetime] = None,
-    end_date: Optional[datetime] = None,
+    status: OrderStatus | None = None,
+    platform: str | None = None,
+    customer_email: str | None = None,
+    start_date: datetime | None = None,
+    end_date: datetime | None = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     # Phase 5+ fix: prefix with underscore to signal "auth gate only"
@@ -306,7 +305,7 @@ async def delete_order(
 
 @router.get("/summary/daily", response_model=RevenueSummary)
 async def get_daily_summary(
-    date: Optional[datetime] = None,
+    date: datetime | None = None,
     _current_user: dict = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):

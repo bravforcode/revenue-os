@@ -3,17 +3,20 @@ API Key & OAuth2 management endpoints.
 """
 from __future__ import annotations
 
-from typing import Optional
-
 from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from pydantic import BaseModel
 
 from ..services.apikey_service import (
-    create_api_key, validate_api_key, list_api_keys, revoke_api_key,
-    rotate_api_key, SCOPES,
-    create_oauth_client, validate_oauth_client, issue_oauth_token,
-    revoke_oauth_token, list_oauth_clients,
+    SCOPES,
+    create_api_key,
+    create_oauth_client,
+    issue_oauth_token,
+    list_api_keys,
+    list_oauth_clients,
+    revoke_api_key,
+    revoke_oauth_token,
+    rotate_api_key,
+    validate_oauth_client,
 )
 from .deps import get_current_user, require_role
 
@@ -26,7 +29,7 @@ class ApiKeyCreate(BaseModel):
     name: str
     scopes: list[str]
     rate_limit: int = 1000
-    expires_in_days: Optional[int] = None
+    expires_in_days: int | None = None
 
 
 @router.get("/scopes")
@@ -59,7 +62,7 @@ async def create_key(
         )
         return {"status": "created", "key": result}
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e)) from e
 
 
 @router.post("/{key_id}/revoke")
@@ -140,7 +143,7 @@ async def get_oauth_token(body: OAuthTokenRequest):
         token = issue_oauth_token(body.client_id, body.scope)
         return token
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e)) from e
 
 
 @router.post("/oauth/revoke")

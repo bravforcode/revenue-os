@@ -2,20 +2,19 @@
 Revenue OS — Products API
 Product catalog management
 """
-from decimal import Decimal
-from typing import List, Optional
-from uuid import UUID
 from datetime import datetime
+from decimal import Decimal
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_, or_, desc
 from pydantic import BaseModel, Field
+from sqlalchemy import desc, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..db import get_db
-from ..models import Product
-from ..enums import ProductStatus, ProductType
 from ..core.tenant import filter_by_tenant, set_tenant_on_instance
+from ..db import get_db
+from ..enums import ProductStatus, ProductType
+from ..models import Product
 from .deps import get_current_user, require_role
 
 router = APIRouter()
@@ -23,19 +22,19 @@ router = APIRouter()
 # ── Schemas ──
 class ProductCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=255)
-    description: Optional[str] = None
+    description: str | None = None
     price: Decimal = Field(gt=0, decimal_places=2)
     currency: str = Field(default="USD", min_length=3, max_length=3)
     type: ProductType = ProductType.CORE
     status: ProductStatus = ProductStatus.PUBLISHED
-    sku: Optional[str] = None
-    metadata: Optional[dict] = None
+    sku: str | None = None
+    metadata: dict | None = None
 
 class ProductResponse(BaseModel):
     id: UUID
     name: str
-    slug: Optional[str] = None
-    price_cents: Optional[int] = None
+    slug: str | None = None
+    price_cents: int | None = None
     currency: str = "THB"
     type: ProductType
     status: ProductStatus
@@ -46,14 +45,14 @@ class ProductResponse(BaseModel):
         from_attributes = True
 
 class ProductUpdate(BaseModel):
-    name: Optional[str] = Field(None, min_length=1, max_length=255)
-    description: Optional[str] = None
-    price: Optional[Decimal] = Field(None, gt=0, decimal_places=2)
-    status: Optional[ProductStatus] = None
-    metadata: Optional[dict] = None
+    name: str | None = Field(None, min_length=1, max_length=255)
+    description: str | None = None
+    price: Decimal | None = Field(None, gt=0, decimal_places=2)
+    status: ProductStatus | None = None
+    metadata: dict | None = None
 
 class ProductListResponse(BaseModel):
-    products: List[ProductResponse]
+    products: list[ProductResponse]
     total: int
     page: int
     page_size: int
@@ -99,11 +98,11 @@ async def create_product(
 
 @router.get("/", response_model=ProductListResponse)
 async def list_products(
-    status: Optional[ProductStatus] = None,
-    type: Optional[ProductType] = None,
-    search: Optional[str] = None,
-    min_price: Optional[Decimal] = None,
-    max_price: Optional[Decimal] = None,
+    status: ProductStatus | None = None,
+    type: ProductType | None = None,
+    search: str | None = None,
+    min_price: Decimal | None = None,
+    max_price: Decimal | None = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     current_user: dict = Depends(get_current_user),

@@ -4,7 +4,7 @@ Deep health check API — checks DB, Redis, workers, and system status.
 from __future__ import annotations
 
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends
 
@@ -43,10 +43,11 @@ async def _check_audit_chain() -> dict:
     readiness for /ready fails-closed.
     """
     try:
+        from sqlalchemy import select
+
+        from ..core.sea.audit_chain import GENESIS_HASH
         from ..db import get_db_session
         from ..models import AuditLog
-        from sqlalchemy import select
-        from ..core.sea.audit_chain import GENESIS_HASH
         async with get_db_session() as session:
             result = await session.execute(
                 select(AuditLog)
@@ -80,9 +81,10 @@ def _check_alembic_head() -> dict:
     """
     try:
         import os
+
         from alembic.config import Config
         from alembic.runtime.migration import MigrationContext
-        from sqlalchemy import create_engine, text
+        from sqlalchemy import create_engine
 
         database_url = os.getenv("DATABASE_URL")
         if not database_url:
@@ -121,8 +123,9 @@ def _check_alembic_head() -> dict:
 async def _check_redis() -> dict:
     """Check Redis connectivity."""
     try:
-        import redis.asyncio as aioredis
         import os
+
+        import redis.asyncio as aioredis
         redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
         start = time.monotonic()
         r = aioredis.from_url(redis_url, socket_timeout=3)
@@ -137,13 +140,14 @@ async def _check_redis() -> dict:
 async def _check_celery() -> dict:
     """Check Celery worker status via Redis inspect."""
     try:
-        import redis.asyncio as aioredis
         import os
+
+        import redis.asyncio as aioredis
         redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
         r = aioredis.from_url(redis_url, socket_timeout=3)
         # Check if any celery workers are registered
         # Use Redis keyspace to detect active workers
-        info = await r.info("keyspace")
+        await r.info("keyspace")
         await r.aclose()
         return {"status": "healthy", "detail": "Redis connected"}
     except Exception as e:
@@ -167,7 +171,7 @@ def _check_env() -> dict:
 @router.get("/health")
 async def basic_health():
     """Basic liveness check (no auth required)."""
-    return {"status": "ok", "timestamp": datetime.now(timezone.utc).isoformat()}
+    return {"status": "ok", "timestamp": datetime.now(UTC).isoformat()}
 
 
 @router.get("/ready")
@@ -196,7 +200,7 @@ async def readiness():
     )
     payload = {
         "status": "ready" if all_healthy else "not_ready",
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
         "checks": {
             "database": db_check,
             "redis": redis_check,
@@ -227,7 +231,7 @@ async def deep_health(current_user: dict = Depends(get_current_user)):
 
     return {
         "status": "healthy" if all_healthy else "degraded",
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
         "checks": {
             "database": db_check,
             "redis": redis_check,

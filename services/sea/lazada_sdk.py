@@ -10,10 +10,8 @@ from __future__ import annotations
 
 import os
 import secrets
-from typing import Any, Optional
 
 import httpx
-
 
 _LAZADA_API_BASE = "https://api.lazada.com/rest"
 
@@ -30,7 +28,7 @@ class SeaLazadaClient:
         app_key: str,
         app_secret: str,
         region: str = "TH",
-        http_client: Optional[httpx.AsyncClient] = None,
+        http_client: httpx.AsyncClient | None = None,
     ) -> None:
         self.app_key = app_key
         self.app_secret = app_secret

@@ -50,16 +50,18 @@ jobs:
       # not block CI. We therefore lint only the production code paths under
       # api/ + services/ + scripts/. New test files should be linted separately
       # by the author before commit; this workflow does not gate on tests/.
-      # Lint step is `continue-on-error: true` while the team triages the
-      # ~900 pre-existing ruff violations in api/ + services/ + scripts/.
-      # Most are B008 (FastAPI Depends idiom) and B904 (raise from) on
-      # existing code; new code should still pass `ruff check <file>`.
-      # To re-tighten: remove `continue-on-error: true` and fix the
-      # pre-existing baseline OR add per-file `# ruff: noqa: B008` /
-      # `# ruff: noqa: B904` markers in pyproject.toml.
-      - name: Lint (api, services, scripts) — non-blocking while pre-existing baseline is triaged
-        continue-on-error: true
-        run: ruff check api/ services/ scripts/ || echo "::warning::ruff found pre-existing violations; see job log"
+      # Lint scope rationale:
+      #   - `tests/conftest.py` has pre-existing E402/F401/UP035/I001 violations
+      #   - `tests/test_production_verification.py` has F401/I001
+      #   - `tests/test_email_service.py` has I001/W293
+      #   - `tests/test_billing.py` has pre-existing W293
+      # These are documented in AGENTS.md as the pre-existing baseline and must
+      # not block CI. We therefore lint only the production code paths under
+      # api/ + services/ + scripts/ (which is now clean: 915 violations
+      # triaged to 0 via B008 FastAPI Depends idiom per-file ignore + B904
+      # raise-from refactor + W293/F401/I001 mechanical fixes).
+      - name: Lint (api, services, scripts)
+        run: ruff check api/ services/ scripts/
 
       - name: Run no-DB test subset
         # No Postgres or Redis required. Selected tests are listed in the

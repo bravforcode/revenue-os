@@ -19,12 +19,10 @@ Phase 5+ follow-ups (deferred to the real rollout):
 """
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any
 
 import httpx
-
 
 SHOPIFY_ADMIN_BASE = "https://{shop}/admin/api/{version}"
 DEFAULT_API_VERSION = "2025-01"
@@ -99,14 +97,14 @@ class ShopifyClient:
     def close(self) -> None:
         self._http.close()
 
-    def __enter__(self) -> "ShopifyClient":
+    def __enter__(self) -> ShopifyClient:
         return self
 
     def __exit__(self, *exc: Any) -> None:
         self.close()
 
     def _request(
-        self, method: str, path: str, *, json: Optional[dict] = None,
+        self, method: str, path: str, *, json: dict | None = None,
     ) -> dict:
         """Make a single HTTP call. Raises ShopifyError subtypes on
         non-2xx responses. The caller is responsible for retrying on
@@ -129,7 +127,7 @@ class ShopifyClient:
 
     # ── Read operations (Stage 3 read-only pilot) ─────────────────────
 
-    def get_orders(self, *, limit: int = 50, since_id: Optional[str] = None) -> list[dict]:
+    def get_orders(self, *, limit: int = 50, since_id: str | None = None) -> list[dict]:
         params: dict[str, Any] = {"limit": min(limit, 250)}
         if since_id:
             params["since_id"] = since_id
@@ -140,7 +138,7 @@ class ShopifyClient:
         result = self._request("GET", f"/products.json?limit={min(limit, 250)}")
         return result.get("products", [])
 
-    def get_inventory_levels(self, *, location_id: Optional[str] = None) -> list[dict]:
+    def get_inventory_levels(self, *, location_id: str | None = None) -> list[dict]:
         path = "/inventory_levels.json"
         if location_id:
             path += f"?location_ids={location_id}"
@@ -187,7 +185,7 @@ class ShopifyClient:
         Does NOT launch; the launch is a separate op (spec L171-172
         forbids `campaign.launch` in pilot)."""
         result = self._request(
-            "POST", f"/marketing_events.json", json={"marketing_event": payload},
+            "POST", "/marketing_events.json", json={"marketing_event": payload},
         )
         return {"marketing_event": result.get("marketing_event", {}),
                 "campaign_id": campaign_id}

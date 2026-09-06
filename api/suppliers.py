@@ -3,15 +3,15 @@ Supplier Order Management API — list, get, update status, tracking.
 """
 from __future__ import annotations
 
-from typing import Optional
+from datetime import UTC
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models import SupplierOrder, AuditLog
-from .deps import get_current_user, require_role
+from ..models import AuditLog, SupplierOrder
+from .deps import require_role
 
 router = APIRouter(prefix="/api/suppliers", tags=["suppliers"])
 
@@ -39,8 +39,8 @@ def _serialize(s: SupplierOrder) -> dict:
 
 @router.get("")
 async def list_supplier_orders(
-    status_filter: Optional[str] = Query(None, alias="status"),
-    supplier: Optional[str] = None,
+    status_filter: str | None = Query(None, alias="status"),
+    supplier: str | None = None,
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     current_user: dict = Depends(require_role("viewer")),
@@ -104,8 +104,9 @@ async def update_supplier_status(
     db: AsyncSession = Depends(require_role("manager")),
 ):
     """Update supplier order status."""
+    from datetime import datetime
+
     from ..db import get_db_session
-    from datetime import datetime, timezone
     async with get_db_session() as session:
         order = await session.get(SupplierOrder, order_id)
         if not order:
@@ -113,9 +114,9 @@ async def update_supplier_status(
         old_status = order.status
         order.status = new_status
         if new_status == "shipped":
-            order.shipped_at = datetime.now(timezone.utc)
+            order.shipped_at = datetime.now(UTC)
         elif new_status == "delivered":
-            order.delivered_at = datetime.now(timezone.utc)
+            order.delivered_at = datetime.now(UTC)
         session.add(AuditLog(
             event_type="supplier.status_changed",
             object_type="supplier_order",

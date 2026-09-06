@@ -14,16 +14,9 @@ OAuth2 client credentials enables:
 from __future__ import annotations
 
 import hashlib
-import os
 import secrets
-import time
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 from uuid import uuid4
-
-import bcrypt
-
-from ..models import AuditLog
 
 # ── Scope definitions ───────────────────────────────────────────────────────
 
@@ -53,7 +46,7 @@ class ApiKey:
         scopes: list[str],
         owner_email: str,
         rate_limit: int = 1000,  # requests per hour
-        expires_in_days: Optional[int] = None,
+        expires_in_days: int | None = None,
     ):
         self.id = str(uuid4())
         self.name = name
@@ -61,9 +54,9 @@ class ApiKey:
         self.owner_email = owner_email
         self.rate_limit = rate_limit
         self.is_active = True
-        self.created_at = datetime.now(timezone.utc)
-        self.last_used_at: Optional[datetime] = None
-        self.expires_at: Optional[datetime] = None
+        self.created_at = datetime.now(UTC)
+        self.last_used_at: datetime | None = None
+        self.expires_at: datetime | None = None
         if expires_in_days:
             from datetime import timedelta
             self.expires_at = self.created_at + timedelta(days=expires_in_days)
@@ -93,7 +86,7 @@ def create_api_key(
     scopes: list[str],
     owner_email: str,
     rate_limit: int = 1000,
-    expires_in_days: Optional[int] = None,
+    expires_in_days: int | None = None,
 ) -> dict:
     """Create a new API key. Returns the key (shown once)."""
     # Validate scopes
@@ -128,7 +121,7 @@ def create_api_key(
     }
 
 
-def validate_api_key(raw_key: str) -> Optional[dict]:
+def validate_api_key(raw_key: str) -> dict | None:
     """Validate an API key and return its metadata. Returns None if invalid."""
     key_hash = _hash_key(raw_key)
     key_id = _api_keys_by_hash.get(key_hash)
@@ -142,16 +135,16 @@ def validate_api_key(raw_key: str) -> Optional[dict]:
     # Check expiry
     if key["expires_at"]:
         expires = datetime.fromisoformat(key["expires_at"])
-        if datetime.now(timezone.utc) > expires:
+        if datetime.now(UTC) > expires:
             return None
 
     # Update last_used_at
-    key["last_used_at"] = datetime.now(timezone.utc).isoformat()
+    key["last_used_at"] = datetime.now(UTC).isoformat()
 
     return key
 
 
-def list_api_keys(owner_email: Optional[str] = None) -> list[dict]:
+def list_api_keys(owner_email: str | None = None) -> list[dict]:
     """List API keys, optionally filtered by owner."""
     keys = []
     for key in _api_keys.values():
@@ -171,7 +164,7 @@ def revoke_api_key(key_id: str) -> bool:
     return True
 
 
-def rotate_api_key(key_id: str) -> Optional[dict]:
+def rotate_api_key(key_id: str) -> dict | None:
     """Rotate an API key — deactivate old, create new with same config."""
     old_key = _api_keys.get(key_id)
     if not old_key:
@@ -218,7 +211,7 @@ def create_oauth_client(
         "scopes": scopes,
         "grant_types": grant_types,
         "is_active": True,
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(UTC).isoformat(),
     }
 
     _oauth_clients[client_id] = client
@@ -229,7 +222,7 @@ def create_oauth_client(
     }
 
 
-def validate_oauth_client(client_id: str, client_secret: str) -> Optional[dict]:
+def validate_oauth_client(client_id: str, client_secret: str) -> dict | None:
     """Validate OAuth2 client credentials."""
     client = _oauth_clients.get(client_id)
     if not client or not client["is_active"]:
@@ -250,7 +243,7 @@ def issue_oauth_token(
         raise ValueError("Invalid client")
 
     token = secrets.token_urlsafe(48)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     from datetime import timedelta
 
     token_data = {
@@ -267,14 +260,14 @@ def issue_oauth_token(
     return token_data
 
 
-def validate_oauth_token(token: str) -> Optional[dict]:
+def validate_oauth_token(token: str) -> dict | None:
     """Validate an OAuth2 access token."""
     token_data = _oauth_tokens.get(token)
     if not token_data:
         return None
 
     expires = datetime.fromisoformat(token_data["expires_at"])
-    if datetime.now(timezone.utc) > expires:
+    if datetime.now(UTC) > expires:
         del _oauth_tokens[token]
         return None
 

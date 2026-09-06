@@ -12,7 +12,7 @@ attack surface small.
 """
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any
 
 
 class StripeError(Exception):
@@ -70,7 +70,7 @@ def get_stripe_client(secret_key: str) -> Any:
 
 def create_checkout_session(
     *, amount_total: int, currency: str, success_url: str, cancel_url: str,
-    metadata: Optional[dict[str, str]] = None,
+    metadata: dict[str, str] | None = None,
     api_version: str = "2025-01",
 ) -> dict:
     """Create a Stripe Checkout Session for a SEA diagnostic.
@@ -126,7 +126,6 @@ def construct_webhook_event(
 # Imported lazily at the bottom to avoid a top-level import of `os`
 # (so the module is import-safe for test collection).
 import os  # noqa: E402  (placed after API to keep the import surface clean)
-
 
 __all__ = [
     "StripeError",

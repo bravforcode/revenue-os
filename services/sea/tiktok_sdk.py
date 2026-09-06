@@ -12,10 +12,8 @@ from __future__ import annotations
 
 import os
 import secrets
-from typing import Any, Optional
 
 import httpx
-
 
 # Real API base (Phase 7+). Mock mode never reaches it.
 _TIKTOK_SHOP_API_BASE = "https://open-api.tiktokglobalshop.com"
@@ -42,7 +40,7 @@ class SeaTikTokClient:
         self,
         shop_id: str,
         access_token: str,
-        http_client: Optional[httpx.AsyncClient] = None,
+        http_client: httpx.AsyncClient | None = None,
     ) -> None:
         self.shop_id = shop_id
         self.access_token = access_token

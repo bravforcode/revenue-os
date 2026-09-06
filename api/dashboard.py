@@ -4,20 +4,19 @@ GET /api/dashboard/overview — single endpoint returning all key metrics.
 """
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
-from typing import Optional
+from datetime import date, datetime
 
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select, and_
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..enums import (
-    ApprovalStatus, LedgerEntryType, OrderStatus,
-    ChannelType,
+    ApprovalStatus,
+    LedgerEntryType,
+    OrderStatus,
 )
 from ..models import Approval, LedgerEntry, Order, WebhookEvent
-from ..finance.stripe_export import SUPPORTED_PLATFORMS
 
 router = APIRouter()
 
@@ -66,8 +65,8 @@ class DashboardOverview(BaseModel):
 @router.get("/dashboard/overview", response_model=DashboardOverview)
 async def dashboard_overview(
     request: Request,
-    start_date: Optional[date] = Query(None, description="Start date (inclusive)"),
-    end_date: Optional[date] = Query(None, description="End date (exclusive)"),
+    start_date: date | None = Query(None, description="Start date (inclusive)"),
+    end_date: date | None = Query(None, description="End date (exclusive)"),
 ):
     """Get aggregated dashboard stats across PromptPay, Telegram, and payouts.
 

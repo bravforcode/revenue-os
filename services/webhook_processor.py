@@ -11,12 +11,12 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Dict, Optional
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..enums import DeliveryStatus, OrderStatus
+from ..enums import OrderStatus
 from ..models import Customer, Order, Product
 from .fulfillment_service import FulfillmentService
 
@@ -36,7 +36,7 @@ class WebhookProcessor:
     @classmethod
     async def process_stripe_checkout_completed(
         cls,
-        session: Dict[str, Any],
+        session: dict[str, Any],
         db: AsyncSession
     ) -> Order:
         """Process Stripe checkout.session.completed"""
@@ -99,7 +99,7 @@ class WebhookProcessor:
     @classmethod
     async def process_stripe_invoice_paid(
         cls,
-        invoice: Dict[str, Any],
+        invoice: dict[str, Any],
         db: AsyncSession
     ) -> Order:
         """Process Stripe invoice.paid (subscriptions)"""
@@ -154,7 +154,7 @@ class WebhookProcessor:
     @classmethod
     async def process_stripe_payment_failed(
         cls,
-        invoice: Dict[str, Any],
+        invoice: dict[str, Any],
         db: AsyncSession
     ) -> None:
         """Phase 7+ dunning hook: queue a payment_failed email idempotently.
@@ -211,10 +211,10 @@ class WebhookProcessor:
             f"(attempt #{attempt_count}).\n\n"
             f"Stripe will retry automatically"
             + (f" on {next_attempt}" if next_attempt else " within 24 hours")
-            + f". To avoid losing access, please update your card at the "
-            f"billing portal: https://app.graxia.ai/billing\n\n"
-            f"Reply to this email if you need a hand.\n\n"
-            f"The Graxia team"
+            + ". To avoid losing access, please update your card at the "
+            "billing portal: https://app.graxia.ai/billing\n\n"
+            "Reply to this email if you need a hand.\n\n"
+            "The Graxia team"
         )
         try:
             await EmailService.queue_onboarding_sequence(
@@ -243,7 +243,7 @@ class WebhookProcessor:
     @classmethod
     async def process_stripe_refund(
         self,
-        charge: Dict[str, Any],
+        charge: dict[str, Any],
         db: AsyncSession
     ) -> Order:
         """Process Stripe refund (charge.refunded). The charge object carries its own
@@ -279,7 +279,7 @@ class WebhookProcessor:
     @classmethod
     async def process_gumroad_sale(
         cls,
-        sale_data: Dict[str, Any],
+        sale_data: dict[str, Any],
         db: AsyncSession
     ) -> Order:
         """Process Gumroad sale"""
@@ -328,7 +328,7 @@ class WebhookProcessor:
     @classmethod
     async def process_paypal_payment_completed(
         cls,
-        resource: Dict[str, Any],
+        resource: dict[str, Any],
         db: AsyncSession
     ) -> Order:
         """Process PayPal payment capture"""
@@ -380,7 +380,7 @@ class WebhookProcessor:
     @classmethod
     async def process_paypal_refund(
         cls,
-        resource: Dict[str, Any],
+        resource: dict[str, Any],
         db: AsyncSession
     ) -> None:
         """Process PayPal refund"""

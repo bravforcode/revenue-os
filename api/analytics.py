@@ -2,22 +2,22 @@
 Revenue OS — Analytics API
 Revenue metrics, dashboards, and reports
 """
-from decimal import Decimal
-from typing import Dict, List, Optional
-from datetime import datetime, timedelta
+from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel
+from sqlalchemy import Date, and_, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, and_, desc, cast, Date
 
 from ..db import get_db
-from ..models import Order, Product, Customer
 from ..enums import OrderStatus
+from ..models import Order
 
 router = APIRouter()
 
+
 # ── Schemas ──
-from pydantic import BaseModel
+
 
 class RevenueMetrics(BaseModel):
     period: str
@@ -25,7 +25,7 @@ class RevenueMetrics(BaseModel):
     total_orders: int
     average_order_value: float
     unique_customers: int
-    conversion_rate: Optional[float] = None
+    conversion_rate: float | None = None
     refund_rate: float
     refund_amount: float
     net_revenue: float
@@ -53,8 +53,8 @@ class DashboardSummary(BaseModel):
     this_week: RevenueMetrics
     this_month: RevenueMetrics
     trend: RevenueTrend
-    top_products: List[TopProduct]
-    
+    top_products: list[TopProduct]
+
 # ── Endpoints ──
 
 @router.get("/dashboard", response_model=DashboardSummary)
@@ -63,7 +63,7 @@ async def get_dashboard_summary(
 ):
     """Get full dashboard summary"""
     today = datetime.utcnow().date()
-    
+
     # Simplified metrics (would query real data in production)
     today_metrics = RevenueMetrics(
         period=today.isoformat(),
@@ -75,7 +75,7 @@ async def get_dashboard_summary(
         refund_amount=0.0,
         net_revenue=0.0
     )
-    
+
     return DashboardSummary(
         today=today_metrics,
         this_week=today_metrics,
@@ -115,10 +115,10 @@ async def get_daily_revenue(
         .group_by(cast(Order.created_at, Date))
         .order_by("date")
     )
-    
+
     result = await db.execute(query)
     rows = result.fetchall()
-    
+
     return [
         {
             "date": str(row.date),
@@ -136,7 +136,7 @@ async def get_revenue_metrics(
     db: AsyncSession = Depends(get_db)
 ):
     """Get comprehensive revenue metrics for period"""
-    
+
     # Total revenue
     revenue_query = (
         select(func.sum(Order.total_amount))
@@ -150,7 +150,7 @@ async def get_revenue_metrics(
     )
     revenue_result = await db.execute(revenue_query)
     total_revenue = float(revenue_result.scalar() or 0)
-    
+
     # Total orders
     orders_query = (
         select(func.count(Order.id))
@@ -163,7 +163,7 @@ async def get_revenue_metrics(
     )
     orders_result = await db.execute(orders_query)
     total_orders = orders_result.scalar() or 0
-    
+
     # Refunds
     refund_query = (
         select(func.sum(Order.total_amount))
@@ -177,7 +177,7 @@ async def get_revenue_metrics(
     )
     refund_result = await db.execute(refund_query)
     refund_amount = float(refund_result.scalar() or 0)
-    
+
     return {
         "period": {
             "start": start_date.isoformat(),
@@ -199,12 +199,12 @@ async def get_monthly_report(
     db: AsyncSession = Depends(get_db)
 ):
     """Get monthly revenue report"""
-    start_date = datetime(year, month, 1)
+    datetime(year, month, 1)
     if month == 12:
-        end_date = datetime(year + 1, 1, 1)
+        datetime(year + 1, 1, 1)
     else:
-        end_date = datetime(year, month + 1, 1)
-    
+        datetime(year, month + 1, 1)
+
     # Would calculate real metrics here
     return {
         "year": year,

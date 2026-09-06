@@ -7,9 +7,9 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 
 class MoneyKillSwitchError(RuntimeError):
@@ -17,7 +17,7 @@ class MoneyKillSwitchError(RuntimeError):
 
 
 class MoneyKillSwitch:
-    def __init__(self, path: Optional[str] = None) -> None:
+    def __init__(self, path: str | None = None) -> None:
         self.path = Path(
             path or os.getenv("REVENUE_OS_KILL_SWITCH_FILE", "data/revenue_os_kill_switch.json")
         )
@@ -43,7 +43,7 @@ class MoneyKillSwitch:
         state = {
             "triggered": True,
             "reason": reason,
-            "triggered_at": datetime.now(timezone.utc).isoformat(),
+            "triggered_at": datetime.now(UTC).isoformat(),
         }
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(json.dumps(state, indent=2), encoding="utf-8")
@@ -53,14 +53,14 @@ class MoneyKillSwitch:
         state = {
             "triggered": False,
             "reason": reason,
-            "triggered_at": datetime.now(timezone.utc).isoformat(),
+            "triggered_at": datetime.now(UTC).isoformat(),
         }
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(json.dumps(state, indent=2), encoding="utf-8")
         return state
 
 
-def ensure_money_ops_allowed(switch: Optional[MoneyKillSwitch] = None) -> None:
+def ensure_money_ops_allowed(switch: MoneyKillSwitch | None = None) -> None:
     """Fail-closed guard for money operations. Raises MoneyKillSwitchError when active."""
     if (switch or MoneyKillSwitch()).is_triggered():
         raise MoneyKillSwitchError("Money operations disabled (kill switch active)")

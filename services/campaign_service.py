@@ -2,32 +2,30 @@
 Revenue OS Campaign Service
 Revenue campaign management with budget tracking and auto-pause
 """
-from typing import Optional, Dict, Any
+from datetime import date, datetime
+from typing import Any
 from uuid import UUID
-from datetime import datetime, date
+
 import structlog
-
-from sqlalchemy import select, and_, func
+from sqlalchemy import and_, func, select
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as SQLTimeoutError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.exc import OperationalError, TimeoutError as SQLTimeoutError
 
-from ..models import (
-    RevenueCampaign, AttributionEvent, IncidentEvent,
-    Order, Lead
-)
-from ..enums import CampaignStatus, IncidentSeverity
 from ..constants import (
-    CAMPAIGN_BUDGET_WARNING_THRESHOLD,
     CAMPAIGN_BUDGET_CRITICAL_THRESHOLD,
+    CAMPAIGN_BUDGET_WARNING_THRESHOLD,
 )
 from ..core.db_ops import atomic_operation
 from ..core.validators import (
-    validate_string_length,
-    validate_slug,
+    ValidationError,
     validate_budget_cents,
     validate_non_negative_integer,
-    ValidationError,
+    validate_slug,
+    validate_string_length,
 )
+from ..enums import CampaignStatus, IncidentSeverity
+from ..models import AttributionEvent, IncidentEvent, RevenueCampaign
 
 logger = structlog.get_logger()
 
@@ -37,29 +35,29 @@ class RevenueCampaignService:
     Revenue campaign management service.
     Handles campaign lifecycle, budget tracking, and auto-pause on incidents.
     """
-    
+
     @staticmethod
     async def create_campaign(
         db: AsyncSession,
         name: str,
         slug: str,
-        product_id: Optional[UUID] = None,
+        product_id: UUID | None = None,
         objective: str = "lead_to_sale",
-        target_audience: Optional[str] = None,
-        offer_angle: Optional[str] = None,
-        primary_cta: Optional[str] = None,
+        target_audience: str | None = None,
+        offer_angle: str | None = None,
+        primary_cta: str | None = None,
         budget_cents: int = 0,
         target_revenue_cents: int = 0,
-        utm_source: Optional[str] = None,
-        utm_medium: Optional[str] = None,
-        utm_campaign: Optional[str] = None,
-        start_date: Optional[date] = None,
-        end_date: Optional[date] = None,
-        guardrails: Optional[Dict[str, Any]] = None,
+        utm_source: str | None = None,
+        utm_medium: str | None = None,
+        utm_campaign: str | None = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        guardrails: dict[str, Any] | None = None,
     ) -> RevenueCampaign:
         """
         Create a new revenue campaign.
-        
+
         Args:
             db: Database session
             name: Campaign name
@@ -77,10 +75,10 @@ class RevenueCampaignService:
             start_date: Campaign start date
             end_date: Campaign end date
             guardrails: Optional guardrails configuration
-        
+
         Returns:
             RevenueCampaign: Created campaign
-        
+
         Raises:
             ValidationError: If input validation fails
         """
@@ -91,7 +89,7 @@ class RevenueCampaignService:
             validate_budget_cents(budget_cents)
             validate_non_negative_integer(target_revenue_cents, "target_revenue_cents")
             validate_string_length(objective, "objective", max_length=100)
-            
+
             if target_audience:
                 validate_string_length(target_audience, "target_audience", max_length=1000)
             if offer_angle:
@@ -104,7 +102,7 @@ class RevenueCampaignService:
                 validate_string_length(utm_medium, "utm_medium", max_length=100)
             if utm_campaign:
                 validate_string_length(utm_campaign, "utm_campaign", max_length=100)
-                
+
         except ValidationError as e:
             logger.error(
                 "campaign_validation_failed",
@@ -113,7 +111,7 @@ class RevenueCampaignService:
                 slug=slug,
             )
             raise
-        
+
         async with atomic_operation(db):
             campaign = RevenueCampaign(
                 name=name,
@@ -135,7 +133,7 @@ class RevenueCampaignService:
             )
             db.add(campaign)
             await db.flush()
-            
+
             logger.info(
                 "campaign_created",
                 campaign_id=str(campaign.id),
@@ -143,9 +141,9 @@ class RevenueCampaignService:
                 budget_cents=budget_cents,
                 target_revenue_cents=target_revenue_cents,
             )
-            
+
             return campaign
-    
+
     @staticmethod
     async def pause_campaign(
         db: AsyncSession,
@@ -154,12 +152,12 @@ class RevenueCampaignService:
     ) -> RevenueCampaign:
         """
         Pause a campaign.
-        
+
         Args:
             db: Database session
             campaign_id: Campaign ID
             reason: Pause reason
-        
+
         Returns:
             RevenueCampaign: Paused campaign
         """
@@ -167,24 +165,24 @@ class RevenueCampaignService:
             select(RevenueCampaign).where(RevenueCampaign.id == campaign_id)
         )
         campaign = result.scalar_one_or_none()
-        
+
         if not campaign:
             raise ValueError(f"Campaign {campaign_id} not found")
-        
+
         old_status = campaign.status
         campaign.status = CampaignStatus.PAUSED
         campaign.paused_reason = reason
         await db.commit()
-        
+
         logger.info(
             "campaign_paused",
             campaign_id=str(campaign_id),
             old_status=old_status.value,
             reason=reason,
         )
-        
+
         return campaign
-    
+
     @staticmethod
     async def resume_campaign(
         db: AsyncSession,
@@ -192,11 +190,11 @@ class RevenueCampaignService:
     ) -> RevenueCampaign:
         """
         Resume a paused campaign.
-        
+
         Args:
             db: Database session
             campaign_id: Campaign ID
-        
+
         Returns:
             RevenueCampaign: Resumed campaign
         """
@@ -204,24 +202,24 @@ class RevenueCampaignService:
             select(RevenueCampaign).where(RevenueCampaign.id == campaign_id)
         )
         campaign = result.scalar_one_or_none()
-        
+
         if not campaign:
             raise ValueError(f"Campaign {campaign_id} not found")
-        
+
         if campaign.status != CampaignStatus.PAUSED:
             raise ValueError(f"Campaign {campaign_id} is not paused")
-        
+
         campaign.status = CampaignStatus.ACTIVE
         campaign.paused_reason = None
         await db.commit()
-        
+
         logger.info(
             "campaign_resumed",
             campaign_id=str(campaign_id),
         )
-        
+
         return campaign
-    
+
     @staticmethod
     async def update_campaign_metrics(
         db: AsyncSession,
@@ -229,14 +227,14 @@ class RevenueCampaignService:
     ) -> RevenueCampaign:
         """
         Update campaign metrics from attribution events and orders.
-        
+
         Args:
             db: Database session
             campaign_id: Campaign ID
-        
+
         Returns:
             RevenueCampaign: Updated campaign
-        
+
         Raises:
             ValueError: If campaign not found
         """
@@ -245,10 +243,10 @@ class RevenueCampaignService:
                 select(RevenueCampaign).where(RevenueCampaign.id == campaign_id)
             )
             campaign = result.scalar_one_or_none()
-            
+
             if not campaign:
                 raise ValueError(f"Campaign {campaign_id} not found")
-            
+
             # Calculate total revenue from attribution events
             revenue_result = await db.execute(
                 select(func.sum(AttributionEvent.value_cents))
@@ -260,7 +258,7 @@ class RevenueCampaignService:
                 )
             )
             total_revenue = revenue_result.scalar() or 0
-            
+
             # Calculate total spend from attribution events
             spend_result = await db.execute(
                 select(func.sum(AttributionEvent.value_cents))
@@ -272,7 +270,7 @@ class RevenueCampaignService:
                 )
             )
             total_spend = spend_result.scalar() or 0
-            
+
             # Count leads
             leads_result = await db.execute(
                 select(func.count(AttributionEvent.id))
@@ -284,14 +282,14 @@ class RevenueCampaignService:
                 )
             )
             total_leads = leads_result.scalar() or 0
-            
+
             # Update campaign
             campaign.actual_revenue_cents = total_revenue
             campaign.spend_cents = total_spend
-            
+
             # Calculate ROAS (Return on Ad Spend)
             roas = (total_revenue / total_spend) if total_spend > 0 else 0
-            
+
             campaign.metrics = {
                 "total_revenue_cents": total_revenue,
                 "total_spend_cents": total_spend,
@@ -299,9 +297,9 @@ class RevenueCampaignService:
                 "roas": roas,
                 "updated_at": datetime.utcnow().isoformat(),
             }
-            
+
             await db.commit()
-            
+
             logger.info(
                 "campaign_metrics_updated",
                 campaign_id=str(campaign_id),
@@ -309,9 +307,9 @@ class RevenueCampaignService:
                 spend_cents=total_spend,
                 roas=roas,
             )
-            
+
             return campaign
-            
+
         except (OperationalError, SQLTimeoutError) as e:
             await db.rollback()
             logger.error(
@@ -321,19 +319,19 @@ class RevenueCampaignService:
                 error_type=type(e).__name__,
             )
             raise ValueError(f"Database error: {str(e)}") from e
-    
+
     @staticmethod
     async def check_campaign_budget(
         db: AsyncSession,
         campaign_id: UUID,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Check campaign budget status and return warnings.
-        
+
         Args:
             db: Database session
             campaign_id: Campaign ID
-        
+
         Returns:
             Dict with budget status and warnings
         """
@@ -341,19 +339,19 @@ class RevenueCampaignService:
             select(RevenueCampaign).where(RevenueCampaign.id == campaign_id)
         )
         campaign = result.scalar_one_or_none()
-        
+
         if not campaign:
             raise ValueError(f"Campaign {campaign_id} not found")
-        
+
         if campaign.budget_cents == 0:
             return {
                 "status": "no_budget",
                 "warning": None,
                 "should_pause": False,
             }
-        
+
         budget_used_ratio = campaign.spend_cents / campaign.budget_cents
-        
+
         status = {
             "campaign_id": str(campaign_id),
             "budget_cents": campaign.budget_cents,
@@ -364,7 +362,7 @@ class RevenueCampaignService:
             "warning": None,
             "should_pause": False,
         }
-        
+
         if budget_used_ratio >= CAMPAIGN_BUDGET_CRITICAL_THRESHOLD:
             status["status"] = "critical"
             status["warning"] = f"Budget {budget_used_ratio*100:.1f}% used (critical threshold)"
@@ -372,19 +370,19 @@ class RevenueCampaignService:
         elif budget_used_ratio >= CAMPAIGN_BUDGET_WARNING_THRESHOLD:
             status["status"] = "warning"
             status["warning"] = f"Budget {budget_used_ratio*100:.1f}% used (warning threshold)"
-        
+
         return status
-    
+
     @staticmethod
     async def auto_pause_over_budget_campaigns(
         db: AsyncSession,
     ) -> int:
         """
         Auto-pause campaigns that have exceeded their budget.
-        
+
         Args:
             db: Database session
-        
+
         Returns:
             int: Number of campaigns paused
         """
@@ -394,17 +392,17 @@ class RevenueCampaignService:
             .where(RevenueCampaign.status == CampaignStatus.ACTIVE)
         )
         active_campaigns = result.scalars().all()
-        
+
         paused_count = 0
-        
+
         for campaign in active_campaigns:
             if campaign.budget_cents == 0:
                 continue
-            
+
             budget_status = await RevenueCampaignService.check_campaign_budget(
                 db, campaign.id
             )
-            
+
             if budget_status["should_pause"]:
                 await RevenueCampaignService.pause_campaign(
                     db=db,
@@ -412,24 +410,24 @@ class RevenueCampaignService:
                     reason=f"Auto-paused: {budget_status['warning']}",
                 )
                 paused_count += 1
-        
+
         logger.info(
             "campaigns_auto_paused_budget",
             count=paused_count,
         )
-        
+
         return paused_count
-    
+
     @staticmethod
     async def auto_pause_campaigns_with_critical_incidents(
         db: AsyncSession,
     ) -> int:
         """
         Auto-pause campaigns linked to open critical incidents.
-        
+
         Args:
             db: Database session
-        
+
         Returns:
             int: Number of campaigns paused
         """
@@ -449,9 +447,9 @@ class RevenueCampaignService:
             )
         )
         campaigns_with_incidents = result.scalars().all()
-        
+
         paused_count = 0
-        
+
         for campaign in campaigns_with_incidents:
             await RevenueCampaignService.pause_campaign(
                 db=db,
@@ -459,25 +457,25 @@ class RevenueCampaignService:
                 reason="Auto-paused: Critical incident detected",
             )
             paused_count += 1
-        
+
         logger.info(
             "campaigns_auto_paused_incidents",
             count=paused_count,
         )
-        
+
         return paused_count
-    
+
     @staticmethod
     async def get_campaign_by_id(
         db: AsyncSession,
         campaign_id: UUID,
-    ) -> Optional[RevenueCampaign]:
+    ) -> RevenueCampaign | None:
         """Get campaign by ID."""
         result = await db.execute(
             select(RevenueCampaign).where(RevenueCampaign.id == campaign_id)
         )
         return result.scalar_one_or_none()
-    
+
     @staticmethod
     async def get_active_campaigns(
         db: AsyncSession,

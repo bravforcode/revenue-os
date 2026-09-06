@@ -2,13 +2,13 @@
 Revenue OS Services
 Business logic services for Revenue OS operations
 """
-from .order_service import OrderService
-from .email_service import EmailService
 from .approval_service import ApprovalService
+from .bwcp_service import BWCPConversationManager, BWCPService
 from .campaign_service import RevenueCampaignService
+from .email_service import EmailService
 from .fulfillment_service import FulfillmentService
+from .order_service import OrderService
 from .outbox_service import OutboxService
-from .bwcp_service import BWCPService, BWCPConversationManager
 
 __all__ = [
     "OrderService",

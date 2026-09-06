@@ -2,24 +2,24 @@
 Revenue OS Approval Service
 Human-in-the-loop approval workflow management
 """
-from typing import Optional
-from uuid import UUID
 from datetime import datetime, timedelta
+from uuid import UUID
+
 import structlog
-
-from sqlalchemy import select, and_
+from sqlalchemy import and_, select
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as SQLTimeoutError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.exc import OperationalError, TimeoutError as SQLTimeoutError
 
-from ..models import Approval, AIDraft, AuditLog, EmailOutbox, ContentPost
-from ..enums import ApprovalStatus
 from ..constants import APPROVAL_DEFAULT_EXPIRY_HOURS
 from ..core.db_ops import atomic_operation
 from ..core.validators import (
-    validate_string_length,
-    validate_positive_integer,
     ValidationError,
+    validate_positive_integer,
+    validate_string_length,
 )
+from ..enums import ApprovalStatus
+from ..models import AIDraft, Approval, AuditLog, EmailOutbox
 
 logger = structlog.get_logger()
 
@@ -36,11 +36,11 @@ class ApprovalService:
         object_type: str,
         object_id: UUID,
         title: str,
-        preview: Optional[str] = None,
-        requested_by_agent: Optional[str] = None,
-        product_id: Optional[UUID] = None,
-        content_post_id: Optional[UUID] = None,
-        ai_draft_id: Optional[UUID] = None,
+        preview: str | None = None,
+        requested_by_agent: str | None = None,
+        product_id: UUID | None = None,
+        content_post_id: UUID | None = None,
+        ai_draft_id: UUID | None = None,
         expires_in_hours: int = APPROVAL_DEFAULT_EXPIRY_HOURS,
     ) -> Approval:
         """
@@ -116,7 +116,7 @@ class ApprovalService:
     async def approve(
         db: AsyncSession,
         approval_id: UUID,
-        ceo_notes: Optional[str] = None,
+        ceo_notes: str | None = None,
     ) -> Approval:
         """
         Approve a pending request.
@@ -218,7 +218,7 @@ class ApprovalService:
         db: AsyncSession,
         approval_id: UUID,
         reason: str,
-        ceo_notes: Optional[str] = None,
+        ceo_notes: str | None = None,
     ) -> Approval:
         """
         Reject a pending request.
@@ -380,7 +380,7 @@ class ApprovalService:
     async def get_approval_by_id(
         db: AsyncSession,
         approval_id: UUID,
-    ) -> Optional[Approval]:
+    ) -> Approval | None:
         """Get approval by ID."""
         result = await db.execute(
             select(Approval).where(Approval.id == approval_id)
@@ -392,7 +392,7 @@ class ApprovalService:
         db: AsyncSession,
         draft_id: UUID,
         title: str,
-        preview: Optional[str] = None,
+        preview: str | None = None,
     ) -> Approval:
         """
         Create approval for an AI draft.

@@ -5,15 +5,13 @@ POST /api/promptpay/dead-letters/retry     — trigger retry of all pending dead
 """
 from __future__ import annotations
 
-from typing import Optional
-
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from ..services.promptpay_dead_letter import (
+    MAX_RETRIES,
     get_dead_letters,
     retry_dead_letters,
-    MAX_RETRIES,
 )
 
 router = APIRouter()
@@ -21,10 +19,10 @@ router = APIRouter()
 
 class DeadLetterResponse(BaseModel):
     callback_id: str
-    payload: Optional[dict] = None
+    payload: dict | None = None
     retry_count: int = 0
-    error: Optional[str] = None
-    created_at: Optional[str] = None
+    error: str | None = None
+    created_at: str | None = None
 
 
 class DeadLetterListResponse(BaseModel):

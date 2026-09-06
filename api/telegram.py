@@ -5,7 +5,7 @@ GET  /api/approvals/{id}/telegram — quick-approve/reject via Telegram button c
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Header, HTTPException, Request
 
@@ -13,7 +13,6 @@ from ..core.rate_limiter import rate_limit_webhook
 from ..enums import ApprovalStatus
 from ..models import Approval
 from ..services.telegram_service import (
-    TelegramClient,
     handle_telegram_update,
     verify_telegram_update,
 )
@@ -44,7 +43,7 @@ async def telegram_webhook(
     try:
         body = json.loads(raw_body)
     except json.JSONDecodeError:
-        raise HTTPException(status_code=400, detail="Invalid JSON")
+        raise HTTPException(status_code=400, detail="Invalid JSON") from None
 
     async with request.state.db_session as db:
         result = await handle_telegram_update(db, body)
@@ -80,7 +79,7 @@ async def telegram_approval_decision(
             }
 
         approval.status = ApprovalStatus.APPROVED if decision == "approved" else ApprovalStatus.REJECTED
-        approval.reviewed_at = datetime.now(timezone.utc)
+        approval.reviewed_at = datetime.now(UTC)
         await db.commit()
 
     return {

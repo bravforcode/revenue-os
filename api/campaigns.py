@@ -3,17 +3,13 @@ Campaign Management API — CRUD for RevenueCampaign with status transitions.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from typing import Optional
-from uuid import UUID
-
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
-from sqlalchemy import select, func
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..enums import CampaignStatus
-from ..models import RevenueCampaign, AuditLog
+from ..models import AuditLog, RevenueCampaign
 from .deps import get_current_user, require_role
 
 router = APIRouter(prefix="/api/campaigns", tags=["campaigns"])
@@ -23,39 +19,39 @@ router = APIRouter(prefix="/api/campaigns", tags=["campaigns"])
 
 class CampaignCreate(BaseModel):
     name: str
-    slug: Optional[str] = None
-    product_id: Optional[str] = None
+    slug: str | None = None
+    product_id: str | None = None
     objective: str = "lead_to_sale"
-    target_audience: Optional[str] = None
-    offer_angle: Optional[str] = None
-    primary_cta: Optional[str] = None
+    target_audience: str | None = None
+    offer_angle: str | None = None
+    primary_cta: str | None = None
     budget_cents: int = 0
     target_revenue_cents: int = 0
-    utm_source: Optional[str] = None
-    utm_medium: Optional[str] = None
-    utm_campaign: Optional[str] = None
-    start_date: Optional[str] = None
-    end_date: Optional[str] = None
+    utm_source: str | None = None
+    utm_medium: str | None = None
+    utm_campaign: str | None = None
+    start_date: str | None = None
+    end_date: str | None = None
 
 
 class CampaignUpdate(BaseModel):
-    name: Optional[str] = None
-    objective: Optional[str] = None
-    target_audience: Optional[str] = None
-    offer_angle: Optional[str] = None
-    primary_cta: Optional[str] = None
-    budget_cents: Optional[int] = None
-    target_revenue_cents: Optional[int] = None
-    utm_source: Optional[str] = None
-    utm_medium: Optional[str] = None
-    utm_campaign: Optional[str] = None
-    start_date: Optional[str] = None
-    end_date: Optional[str] = None
+    name: str | None = None
+    objective: str | None = None
+    target_audience: str | None = None
+    offer_angle: str | None = None
+    primary_cta: str | None = None
+    budget_cents: int | None = None
+    target_revenue_cents: int | None = None
+    utm_source: str | None = None
+    utm_medium: str | None = None
+    utm_campaign: str | None = None
+    start_date: str | None = None
+    end_date: str | None = None
 
 
 class CampaignStatusUpdate(BaseModel):
     status: str
-    paused_reason: Optional[str] = None
+    paused_reason: str | None = None
 
 
 def _serialize(c: RevenueCampaign) -> dict:
@@ -88,8 +84,8 @@ def _serialize(c: RevenueCampaign) -> dict:
 
 @router.get("")
 async def list_campaigns(
-    status_filter: Optional[str] = Query(None, alias="status"),
-    product_id: Optional[str] = None,
+    status_filter: str | None = Query(None, alias="status"),
+    product_id: str | None = None,
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(require_role("viewer")),
@@ -129,8 +125,9 @@ async def create_campaign(
     db: AsyncSession = Depends(require_role("manager")),
 ):
     """Create a new campaign (manager+)."""
-    from ..db import get_db_session
     import re
+
+    from ..db import get_db_session
     async with get_db_session() as session:
         slug = body.slug or re.sub(r'[^a-z0-9]+', '-', body.name.lower()).strip('-')
         campaign = RevenueCampaign(
@@ -203,7 +200,7 @@ async def update_campaign_status(
         try:
             new_status = CampaignStatus(body.status)
         except ValueError:
-            raise HTTPException(status_code=400, detail=f"Invalid status: {body.status}")
+            raise HTTPException(status_code=400, detail=f"Invalid status: {body.status}") from None
         old_status = campaign.status
         campaign.status = new_status
         if body.paused_reason:

@@ -2,25 +2,26 @@
 Revenue OS Order Service
 Idempotent order creation and management
 """
-from typing import Optional, Dict, Any
-from uuid import UUID
 from datetime import datetime
+from typing import Any
+from uuid import UUID
+
 import structlog
-
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import TimeoutError as SQLTimeoutError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.exc import IntegrityError, OperationalError, TimeoutError as SQLTimeoutError
 
-from ..models import Order, LedgerEntry, Customer, Product
-from ..enums import OrderStatus, LedgerEntryType
 from ..core.db_ops import atomic_operation
 from ..core.validators import (
-    validate_email,
-    validate_amount_cents,
-    validate_string_length,
-    validate_currency,
     ValidationError,
+    validate_amount_cents,
+    validate_currency,
+    validate_email,
+    validate_string_length,
 )
+from ..enums import LedgerEntryType, OrderStatus
+from ..models import Customer, LedgerEntry, Order, Product
 from .outbox_service import OutboxService
 
 logger = structlog.get_logger()
@@ -41,9 +42,9 @@ class OrderService:
         product_id: UUID,
         amount_cents: int,
         currency: str = "THB",
-        customer_name: Optional[str] = None,
-        stripe_payment_intent: Optional[str] = None,
-        metadata: Optional[Dict[str, Any]] = None,
+        customer_name: str | None = None,
+        stripe_payment_intent: str | None = None,
+        metadata: dict[str, Any] | None = None,
     ) -> Order:
         """
         Create an order with full idempotency guarantees.
@@ -191,7 +192,7 @@ class OrderService:
 
                 return order
 
-            except IntegrityError as e:
+            except IntegrityError:
                 # Concurrent request created it first — fetch and return
                 await db.rollback()
                 result = await db.execute(
@@ -221,7 +222,7 @@ class OrderService:
     async def _get_or_create_customer(
         db: AsyncSession,
         email: str,
-        name: Optional[str] = None,
+        name: str | None = None,
     ) -> Customer:
         """
         Get existing customer or create new one.
@@ -262,7 +263,7 @@ class OrderService:
     async def get_order_by_id(
         db: AsyncSession,
         order_id: UUID,
-    ) -> Optional[Order]:
+    ) -> Order | None:
         """Get order by ID."""
         result = await db.execute(
             select(Order).where(Order.id == order_id)
@@ -274,7 +275,7 @@ class OrderService:
         db: AsyncSession,
         platform: str,
         platform_order_id: str,
-    ) -> Optional[Order]:
+    ) -> Order | None:
         """Get order by platform order ID."""
         result = await db.execute(
             select(Order).where(
