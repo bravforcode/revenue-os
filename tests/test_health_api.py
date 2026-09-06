@@ -37,6 +37,28 @@ class TestHealthChecks:
 # ── Phase 7+ /ready gate ─────────────────────────────────────────────
 
 
+@pytest.fixture
+async def client():
+    """ASGI test client serving the real health router.
+
+    NOTE (real-data audit): TestReadinessGate referenced a `client`
+    fixture that was never defined, so both gate tests errored at
+    setup since they were written. This fixture wires the REAL
+    router (no mocks of the endpoint itself); tests patch only the
+    individual _check_* functions.
+    """
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from revenue_os.api.health import router as health_router
+
+    app = FastAPI()
+    app.include_router(health_router)
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://testserver") as c:
+        yield c
+
+
 class TestReadinessGate:
     @pytest.mark.asyncio
     async def test_ready_returns_503_when_audit_chain_breaks(
@@ -90,6 +112,11 @@ class TestReadinessGate:
         monkeypatch.setattr(_h, "_check_database", _ok_db)
         monkeypatch.setattr(_h, "_check_redis", _ok_redis)
         monkeypatch.setattr(_h, "_check_env", _ok_env)
+        # /ready also gates on alembic (5th check) — healthy here.
+        monkeypatch.setattr(
+            _h, "_check_alembic_head",
+            lambda: {"status": "healthy", "current": "008", "head": ["008"]},
+        )
 
         r = await client.get("/ready")
         assert r.status_code == 200
