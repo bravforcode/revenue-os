@@ -45,12 +45,14 @@ Every conclusion below is labelled as follows:
   supply its own amount or tenant.  Stripe's subscription change guidance is
   the reference for changing an existing recurring Price:
   [change a subscription price](https://docs.stripe.com/billing/subscriptions/change-price).
-- **(L)** The worktree is `feat/production-to-money` and remains uncommitted at
-  the time of this document.  `dashboard/tsconfig.tsbuildinfo` was not edited
-  by the price change; its SHA-256 before handoff was recorded locally as
+- **(L)** The candidate is committed on `feat/production-to-money` (the
+  implementation commit plus the provider-preflight documentation commit).
+  The worktree still has only the user-owned dirty
+  `dashboard/tsconfig.tsbuildinfo`; its SHA-256 before handoff was recorded
+  locally as
   `1ED2ECC395A8FBF0BB999E72AB7FC6615CEAE9070B8EE128AEDC0453154AC326`.
-  Recheck the hash immediately before staging because it is a user-owned dirty
-  file and must not be included in the commit.
+  Recheck the hash immediately before any staging because that file must not be
+  included in a candidate commit.
 - **(L)** Focused billing/API/gateway tests, dashboard component tests,
   TypeScript checking, Ruff, and `git diff --check` were run locally for the
   price change.  These are local evidence only.  They do not establish a live
@@ -67,7 +69,7 @@ enable a flag.
 
 | Gate | Exact artifact to record | Pass criterion | Current blocker |
 |---|---|---|---|
-| `branch_review` | Reviewed diff/PR, reviewer decision, test logs, secret/dependency scan, and hash of the preserved `dashboard/tsconfig.tsbuildinfo` | Two-person review accepts only intended files; all required CI/security checks are green; no user-owned build-info file is staged | Worktree is still uncommitted; PR/independent CI evidence is pending |
+| `branch_review` | Reviewed diff/PR, reviewer decision, test logs, secret/dependency scan, and hash of the preserved `dashboard/tsconfig.tsbuildinfo` | Two-person review accepts only intended files; all required CI/security checks are green; no user-owned build-info file is staged | Local commits are present, but no remote/PR or independent CI evidence is available; the user-owned build-info file remains unstaged |
 | `backup_restore` | `pg_dump -Fc` checksum, restore log into a newly created disposable database, schema/row comparison, and cleanup log | Restore completes with `pg_restore --exit-on-error`; differences are zero or explained; source remains untouched | No shared/production database was backed up or restored in this session |
 | `migration_dry_run` | Empty-database chain log for 003, plus revision-aware 009/010 dry-run log against a restored copy (with starting Alembic revision) | 003 succeeds on the empty proof database; 009/010 apply only when pending on the restored revision; recovery decision is documented; no shared DB is touched | Approved deployment window and target database are not supplied; migrations remain unapplied to shared/production DB |
 | `production_config` | Secret-manager references (not secret values), 32-byte encryption-key check, JWT/CORS review, PostgreSQL/Redis connectivity checks, and flag snapshot | Production refuses missing/placeholder JWT or encryption material; explicit CORS; least-privilege identities; all outreach/channel flags remain false | No production environment or secret-manager evidence was inspected |
