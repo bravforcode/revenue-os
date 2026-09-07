@@ -67,7 +67,7 @@ services:
       - pgdata:/var/lib/postgresql/data
     environment:
       POSTGRES_USER: graxia
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-graxia}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
       POSTGRES_DB: revenue_os
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U graxia -d revenue_os"]
@@ -101,7 +101,7 @@ services:
     volumes:
       - grafanadata:/var/lib/grafana
     environment:
-      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${GF_SECURITY_ADMIN_PASSWORD:?required}
     ports:
       - "3001:3000"
     restart: unless-stopped

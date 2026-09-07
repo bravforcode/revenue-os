@@ -21,22 +21,19 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import os
 import secrets
-import time
-from datetime import datetime, timedelta, timezone
-from typing import Optional
+from datetime import UTC, datetime, timedelta
 
 import structlog
 from pydantic import BaseModel
 
 from ..services.auth_service import (
+    _users_db,
     create_access_token,
     create_refresh_token,
     decode_token,
     hash_password,
     verify_password,
-    _users_db,
 )
 
 logger = structlog.get_logger()
@@ -65,7 +62,7 @@ class AuthorizationCode:
         user_id: str,
         redirect_uri: str,
         scope: str,
-        code_challenge: Optional[str] = None,
+        code_challenge: str | None = None,
         code_challenge_method: str = "S256",
     ):
         self.code = code
@@ -76,7 +73,7 @@ class AuthorizationCode:
         self.code_challenge = code_challenge
         self.code_challenge_method = code_challenge_method
         self.used = False
-        self.created_at = datetime.now(timezone.utc)
+        self.created_at = datetime.now(UTC)
         self.expires_at = self.created_at + timedelta(minutes=10)
 
 
@@ -114,7 +111,7 @@ def register_oauth_client(
         "scopes": scopes,
         "is_confidential": is_confidential,
         "is_active": True,
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(UTC).isoformat(),
     }
 
     _oauth_clients_registry[client_id] = client
@@ -133,7 +130,7 @@ def register_oauth_client(
     return result
 
 
-def validate_client(client_id: str) -> Optional[dict]:
+def validate_client(client_id: str) -> dict | None:
     """Validate a registered OAuth2 client."""
     client = _oauth_clients_registry.get(client_id)
     if client and client["is_active"]:
@@ -159,7 +156,7 @@ class AuthorizationRequest(BaseModel):
     redirect_uri: str
     scope: str = "read"
     state: str  # CSRF protection — must be validated
-    code_challenge: Optional[str] = None
+    code_challenge: str | None = None
     code_challenge_method: str = "S256"  # only S256 supported
 
 
@@ -168,7 +165,7 @@ class AuthorizationResponse(BaseModel):
     state: str
 
 
-def validate_authorization_request(params: AuthorizationRequest) -> Optional[str]:
+def validate_authorization_request(params: AuthorizationRequest) -> str | None:
     """Validate an authorization request. Returns error message or None if valid."""
     if params.response_type != "code":
         return "unsupported_response_type"
@@ -195,7 +192,7 @@ def create_authorization_code(
     user_id: str,
     redirect_uri: str,
     scope: str,
-    code_challenge: Optional[str] = None,
+    code_challenge: str | None = None,
     code_challenge_method: str = "S256",
 ) -> str:
     """Create and store an authorization code. Returns the code string."""
@@ -223,11 +220,11 @@ class TokenExchangeRequest(BaseModel):
     code: str
     redirect_uri: str
     client_id: str
-    client_secret: Optional[str] = None  # for confidential clients
-    code_verifier: Optional[str] = None  # for PKCE
+    client_secret: str | None = None  # for confidential clients
+    code_verifier: str | None = None  # for PKCE
 
 
-def exchange_code_for_tokens(params: TokenExchangeRequest) -> Optional[dict]:
+def exchange_code_for_tokens(params: TokenExchangeRequest) -> dict | None:
     """Exchange an authorization code for tokens.
 
     Returns token dict or None if invalid.
@@ -241,7 +238,7 @@ def exchange_code_for_tokens(params: TokenExchangeRequest) -> Optional[dict]:
         return None
 
     # Check expiry
-    if datetime.now(timezone.utc) > auth_code.expires_at:
+    if datetime.now(UTC) > auth_code.expires_at:
         del _auth_codes[params.code]
         logger.warning("oauth_expired_code", code_prefix=params.code[:8])
         return None
@@ -313,7 +310,7 @@ def exchange_code_for_tokens(params: TokenExchangeRequest) -> Optional[dict]:
     }
 
 
-def _find_user_by_id(user_id: str) -> Optional[dict]:
+def _find_user_by_id(user_id: str) -> dict | None:
     """Find user by ID in the in-memory user store."""
     for user in _users_db.values():
         if user.get("id") == user_id:
@@ -328,7 +325,7 @@ def store_pending_consent(
     client_id: str,
     redirect_uri: str,
     scope: str,
-    code_challenge: Optional[str] = None,
+    code_challenge: str | None = None,
     code_challenge_method: str = "S256",
 ) -> None:
     """Store consent request params before redirecting to login."""
@@ -341,14 +338,14 @@ def store_pending_consent(
     }
 
 
-def get_pending_consent(state: str) -> Optional[dict]:
+def get_pending_consent(state: str) -> dict | None:
     """Retrieve and consume pending consent params."""
     return _pending_consents.pop(state, None)
 
 
 # ── Token introspection (RFC 7662) ────────────────────────────────────────
 
-def introspect_token(token: str) -> Optional[dict]:
+def introspect_token(token: str) -> dict | None:
     """Introspect an access token — returns claims if valid."""
     payload = decode_token(token)
     if not payload:
@@ -413,8 +410,8 @@ async def db_register_client(
 
     # Try DB persistence — fall back to in-memory if table missing
     try:
+
         from ..models import OAuthClient as OAuthClientModel
-        from sqlalchemy import select as sa_select
 
         db_client = OAuthClientModel(
             client_id=client_id,
@@ -459,8 +456,9 @@ async def db_register_client(
 async def db_list_clients(db) -> list[dict]:
     """List all registered OAuth2 clients."""
     try:
-        from ..models import OAuthClient as OAuthClientModel
         from sqlalchemy import select as sa_select
+
+        from ..models import OAuthClient as OAuthClientModel
 
         result = await db.execute(sa_select(OAuthClientModel))
         rows = result.scalars().all()
@@ -480,7 +478,7 @@ async def db_list_clients(db) -> list[dict]:
         return list(_oauth_clients_registry.values())
 
 
-async def db_validate_client(db, client_id: str) -> Optional[dict]:
+async def db_validate_client(db, client_id: str) -> dict | None:
     """Validate a client — DB first, in-memory fallback."""
     # Fast path: in-memory cache
     cached = validate_client(client_id)
@@ -488,8 +486,9 @@ async def db_validate_client(db, client_id: str) -> Optional[dict]:
         return cached
 
     # DB path
-    from ..models import OAuthClient as OAuthClientModel
     from sqlalchemy import select as sa_select
+
+    from ..models import OAuthClient as OAuthClientModel
 
     result = await db.execute(
         sa_select(OAuthClientModel).where(OAuthClientModel.client_id == client_id)
@@ -528,16 +527,17 @@ async def db_revoke_token(db, token: str) -> bool:
 
     # Try DB persistence — fall back gracefully
     try:
-        from ..models import OAuthTokenRevocation
         from sqlalchemy import select as sa_select
+
+        from ..models import OAuthTokenRevocation
 
         existing = await db.execute(
             sa_select(OAuthTokenRevocation).where(OAuthTokenRevocation.jti == jti)
         )
         if not existing.scalar_one_or_none():
-            from datetime import datetime as dt, timezone
+            from datetime import datetime as dt
             exp_ts = payload.get("exp")
-            expires_at = dt.fromtimestamp(exp_ts, tz=timezone.utc) if exp_ts else None
+            expires_at = dt.fromtimestamp(exp_ts, tz=UTC) if exp_ts else None
             db.add(OAuthTokenRevocation(
                 jti=jti,
                 token_type=payload.get("type", "access"),
@@ -568,8 +568,9 @@ async def db_is_token_revoked(db, token: str) -> bool:
 
     # DB path — graceful fallback
     try:
-        from ..models import OAuthTokenRevocation
         from sqlalchemy import select as sa_select
+
+        from ..models import OAuthTokenRevocation
 
         result = await db.execute(
             sa_select(OAuthTokenRevocation).where(OAuthTokenRevocation.jti == jti)

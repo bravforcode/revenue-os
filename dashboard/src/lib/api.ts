@@ -92,8 +92,11 @@ export const orders = {
   get: (id: string) => request<any>(`/api/orders/${id}`),
   create: (data: any) =>
     request<any>("/api/orders", { method: "POST", body: JSON.stringify(data) }),
+  // Backend route is PATCH /api/orders/{order_id} with an OrderUpdate
+  // body (NOT /{id}/status — that route never existed; the old path
+  // 404'd and the page's catch{} swallowed it).
   updateStatus: (id: string, status: string) =>
-    request<any>(`/api/orders/${id}/status`, {
+    request<any>(`/api/orders/${id}`, {
       method: "PATCH",
       body: JSON.stringify({ status }),
     }),
@@ -106,7 +109,8 @@ export const customers = {
     return request<{ customers: any[]; total: number }>(`/api/customers${qs ? `?${qs}` : ""}`);
   },
   get: (id: string) => request<any>(`/api/customers/${id}`),
-  getProfile: (id: string) => request<any>(`/api/customers/${id}/profile`),
+  // Backend route is GET /profile/{email} (lookup by email, not id).
+  getProfile: (email: string) => request<any>(`/api/customers/profile/${encodeURIComponent(email)}`),
   create: (data: any) =>
     request<any>("/api/customers", { method: "POST", body: JSON.stringify(data) }),
 };
@@ -121,10 +125,12 @@ export const campaigns = {
   create: (data: any) =>
     request<any>("/api/campaigns", { method: "POST", body: JSON.stringify(data) }),
   update: (id: string, data: any) =>
-    request<any>(`/api/campaigns/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+    request<any>(`/api/campaigns/${id}`, { method: "PUT", body: JSON.stringify(data) }),
+  // Backend route is PUT /{id}/status with a CampaignStatusUpdate body
+  // (NOT PATCH — that route never existed).
   updateStatus: (id: string, status: string) =>
     request<any>(`/api/campaigns/${id}/status`, {
-      method: "PATCH",
+      method: "PUT",
       body: JSON.stringify({ status }),
     }),
 };
@@ -135,23 +141,81 @@ export const approvals = {
     const qs = new URLSearchParams(cleanParams(params)).toString();
     return request<{ approvals: any[]; total: number }>(`/api/approvals${qs ? `?${qs}` : ""}`);
   },
+  // Live auto-approve policy (which object types / agents skip humans).
+  policy: () => request<{ enabled: boolean; object_types: string[]; agents: string[] }>(
+    "/api/approvals/policy"
+  ),
   approve: (id: string, data?: { notes?: string }) =>
     request<any>(`/api/approvals/${id}/approve`, {
       method: "POST",
       body: JSON.stringify(data || {}),
     }),
-  reject: (id: string, data?: { reason?: string }) =>
+  // Backend requires `reason` for rejections (400 otherwise); `notes`
+  // is an optional extra recorded as ceo_notes.
+  reject: (id: string, data: { reason: string; notes?: string }) =>
     request<any>(`/api/approvals/${id}/reject`, {
       method: "POST",
-      body: JSON.stringify(data || {}),
+      body: JSON.stringify(data),
+    }),
+};
+
+// ─── Pricing ───────────────────────────────────────
+export interface Tier {
+  tier: string;
+  monthly_thb: string;
+  annual_thb: string;
+  annual_discount_pct: string;
+  description: string;
+}
+
+// Public endpoint — used by /pricing and /buy (no auth required).
+export const pricing = {
+  tiers: () =>
+    request<{ tiers: Tier[] }>("/api/sea/reports/tiers"),
+};
+
+// Money-in: creates a REAL Stripe Checkout Session via the backend.
+// Amounts come from pricing.TIERS server-side (request has no amount
+// field); the backend returns the Stripe-hosted checkout URL that
+// the buyer is redirected to. tenant_id + channel become metadata
+// for the webhook handler downstream.
+export interface CheckoutBody {
+  tier: "diagnostic" | "pilot" | "retainer";
+  tenant_id: string;
+  channel: string;
+  success_url: string;
+  cancel_url: string;
+  billing_cycle?: "monthly" | "annual";
+}
+export interface CheckoutCreated {
+  url: string;
+  session_id: string;
+  tier: string;
+  billing_cycle: string;
+  amount_minor: number;
+  currency: string;
+}
+export const checkout = {
+  create: (body: CheckoutBody) =>
+    request<CheckoutCreated>("/api/sea/payments/checkout", {
+      method: "POST",
+      body: JSON.stringify(body),
     }),
 };
 
 // ─── Analytics ────────────────────────────────────────
+// Backend route GET /api/analytics/revenue (added for this page;
+// last-30d window by default). /metrics and /revenue/daily need
+// explicit date ranges and a different shape.
 export const analytics = {
-  revenue: (params?: { start_date?: string; end_date?: string }) => {
+  revenue: (params?: { days?: number }) => {
     const qs = new URLSearchParams(cleanParams(params)).toString();
-    return request<any>(`/api/analytics/revenue${qs ? `?${qs}` : ""}`);
+    return request<{
+      total_revenue: number; conversion_rate: number;
+      average_order_value: number; total_orders: number;
+      paid_orders: number; window_days: number;
+      daily: { date: string; revenue: number; orders: number }[];
+    }>(`/api/analytics/revenue${qs ? `?${qs}` : ""}`);
   },
 };
 
@@ -189,17 +253,33 @@ export const deadLetters = {
     const qs = new URLSearchParams(cleanParams(params)).toString();
     return request<{ dead_letters: any[]; total: number }>(`/api/promptpay/dead-letters${qs ? `?${qs}` : ""}`);
   },
-  retry: (id: string) =>
-    request<any>(`/api/promptpay/dead-letters/${id}/retry`, { method: "POST" }),
+  // NOTE: there is no per-item retry endpoint server-side (only
+  // retry-all below) — the page shows the error per row instead.
   retryAll: () =>
     request<any>("/api/promptpay/dead-letters/retry", { method: "POST" }),
 };
 
 // ─── Payouts ──────────────────────────────────────────
 export const payouts = {
-  export: (platform: string, params?: { start_date?: string; end_date?: string }) => {
+  // The export endpoint streams text/csv, NOT JSON — so it cannot go
+  // through request<T>() (which calls res.json()). Fetch as text with
+  // the same Bearer header logic.
+  export: async (platform: string, params?: { start_date?: string; end_date?: string }) => {
     const qs = new URLSearchParams(cleanParams(params)).toString();
-    return request<string>(`/api/payouts/export/${platform}${qs ? `?${qs}` : ""}`);
+    const token = typeof window !== "undefined"
+      ? localStorage.getItem("access_token")
+      : null;
+    const headers: Record<string, string> = {};
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    const res = await fetch(
+      `${API_BASE}/api/payouts/export/${platform}${qs ? `?${qs}` : ""}`,
+      { headers }
+    );
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({ detail: res.statusText }));
+      throw new ApiError(res.status, body.detail || res.statusText);
+    }
+    return res.text();
   },
 };
 
@@ -219,7 +299,11 @@ export const oauthClients = {
 };
 
 // ─── Health ────────────────────────────────────────────
+// Backend mounts the health router at root (no /api prefix):
+//   GET /health  → liveness (always 200 when the process is up)
+//   GET /ready   → readiness gate (200 only when DB + Redis + env +
+//                  audit chain + alembic head are all healthy, else 503)
 export const health = {
-  check: () => request<any>("/api/health"),
-  deep: () => request<any>("/api/health/deep"),
+  check: () => request<any>("/health"),
+  deep: () => request<any>("/ready"),
 };

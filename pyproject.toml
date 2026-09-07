@@ -31,6 +31,12 @@ dependencies = [
     "pillow>=12.3.0",
     "promptpay>=1.1.9",
     "cryptography>=50.0.1",
+    # Optional real-mode SDK dependencies. These are only required when
+    # the operator flips env from mock to real (e.g. SHOPIFY_API_KEY
+    # set, STRIPE_SECRET_KEY=sk_live_*, VAULT_ADDR=https://...). Mock
+    # mode is the default and works without these.
+    "hvac>=2.0; platform_python_implementation != 'GraalVM'",
+    "psycopg2-binary>=2.9.12",
 ]
 
 [project.optional-dependencies]
@@ -53,6 +59,22 @@ target-version = "py311"
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP"]
 ignore = ["E501"]
+
+# Per-file ignores: FastAPI's `param: T = Depends(...)` pattern is a
+# documented FastAPI idiom; ruff B008's heuristic cannot distinguish
+# it from a real bug. We disable B008 across the API surface. New
+# code outside the listed paths still gets the full B008 check.
+[tool.ruff.lint.per-file-ignores]
+"api/**/*.py" = ["B008"]
+"services/api/**/*.py" = ["B008"]
+"main.py" = ["B008"]
+# E402 in these files is intentional (mid-function imports to break
+# circular import chains): main.py needs graxia shim after create_app
+# is defined; websocket.py defers Redis imports until handler runs;
+# auth_service.py defers get_tenant_owner_email imports.
+"api/main.py" = ["E402"]
+"api/websocket.py" = ["E402"]
+"services/auth_service.py" = ["E402"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["graxia", "ads", "affiliate", "agents", "api", "approvals", "worker", "channels", "core", "finance", "growth", "pricing", "schemas_pkg", "services", "simulation", "testing"]

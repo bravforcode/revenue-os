@@ -14,12 +14,9 @@ import hashlib
 import hmac
 import json
 import os
-from datetime import datetime, timezone
-from typing import Any, Optional
 
 import httpx
 import structlog
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..enums import ApprovalStatus
@@ -73,7 +70,7 @@ def verify_line_webhook(body: bytes, signature: str) -> bool:
 class LineClient:
     """Thin wrapper around LINE Messaging API for sending messages."""
 
-    def __init__(self, http_client: Optional[httpx.AsyncClient] = None):
+    def __init__(self, http_client: httpx.AsyncClient | None = None):
         self._http = http_client or httpx.AsyncClient(timeout=10.0)
         self._token = _channel_access_token()
 
@@ -225,7 +222,7 @@ def _reverse_user_map() -> dict[str, str]:
     return {v: k for k, v in _line_user_map().items()}
 
 
-def get_line_user_id_for_email(email: str) -> Optional[str]:
+def get_line_user_id_for_email(email: str) -> str | None:
     """Look up the LINE user_id for a given email address."""
     return _reverse_user_map().get(email)
 
@@ -235,7 +232,7 @@ def get_line_user_id_for_email(email: str) -> Optional[str]:
 async def notify_approval_via_line(
     db: AsyncSession,
     approval: Approval,
-    client: Optional[LineClient] = None,
+    client: LineClient | None = None,
 ) -> dict:
     """Send a LINE approval notification for a pending Approval record.
 
@@ -277,7 +274,7 @@ async def notify_approval_via_line(
         return {"sent": False, "reason": f"error: {exc}"}
 
 
-def _find_approval_recipient_email(approval: Approval) -> Optional[str]:
+def _find_approval_recipient_email(approval: Approval) -> str | None:
     """Determine the email of the person who should receive this approval.
 
     For now, looks up the first active LINE user from the map.
@@ -296,7 +293,7 @@ async def handle_line_webhook(
     db: AsyncSession,
     body: dict,
     *,
-    client: Optional[LineClient] = None,
+    client: LineClient | None = None,
 ) -> dict:
     """Process an inbound LINE webhook event.
 

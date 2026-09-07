@@ -5,12 +5,11 @@ Transactional Outbox pattern for guaranteed event delivery (HR-07)
 All domain events are written to the outbox in the same DB transaction
 as business state changes. Celery workers poll and publish to Redis Streams.
 """
-from typing import Optional, Dict, Any
-from uuid import UUID
 from datetime import datetime
-import json
-import structlog
+from typing import Any
+from uuid import UUID
 
+import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import OutboxEvent
@@ -21,7 +20,7 @@ logger = structlog.get_logger()
 class OutboxService:
     """
     Transactional Outbox Service
-    
+
     Guarantees event delivery by writing events atomically with business changes.
     Events are picked up by Celery workers and published to Redis Streams.
     """
@@ -32,17 +31,17 @@ class OutboxService:
         aggregate_type: str,
         aggregate_id: str,
         event_type: str,
-        payload: Dict[str, Any],
-        headers: Optional[Dict[str, Any]] = None,
-        correlation_id: Optional[str] = None,
-        causation_id: Optional[str] = None,
+        payload: dict[str, Any],
+        headers: dict[str, Any] | None = None,
+        correlation_id: str | None = None,
+        causation_id: str | None = None,
     ) -> OutboxEvent:
         """
         Publish an event to the outbox.
-        
+
         This must be called within the same transaction as business operations
         to guarantee atomicity (HR-07).
-        
+
         Args:
             db: Database session (must be in active transaction)
             aggregate_type: Type of aggregate (order, lead, campaign, etc.)
@@ -52,7 +51,7 @@ class OutboxService:
             headers: Optional message headers
             correlation_id: Optional correlation ID for distributed tracing
             causation_id: Optional causation ID for event sourcing
-        
+
         Returns:
             OutboxEvent: The created outbox event
         """
@@ -69,7 +68,7 @@ class OutboxService:
         )
         db.add(event)
         await db.flush()
-        
+
         logger.debug(
             "outbox_event_published",
             event_id=str(event.id),
@@ -77,7 +76,7 @@ class OutboxService:
             aggregate_id=aggregate_id,
             event_type=event_type,
         )
-        
+
         return event
 
     @staticmethod
@@ -89,7 +88,7 @@ class OutboxService:
         currency: str,
         platform: str,
         product_id: UUID,
-        correlation_id: Optional[str] = None,
+        correlation_id: str | None = None,
     ) -> OutboxEvent:
         """Publish order created event."""
         return await OutboxService.publish_event(
@@ -115,8 +114,8 @@ class OutboxService:
         order_id: UUID,
         customer_email: str,
         product_name: str,
-        fulfillment_url: Optional[str] = None,
-        correlation_id: Optional[str] = None,
+        fulfillment_url: str | None = None,
+        correlation_id: str | None = None,
     ) -> OutboxEvent:
         """Publish order fulfilled event."""
         return await OutboxService.publish_event(
@@ -141,8 +140,8 @@ class OutboxService:
         refund_id: UUID,
         amount_cents: int,
         currency: str,
-        reason: Optional[str] = None,
-        correlation_id: Optional[str] = None,
+        reason: str | None = None,
+        correlation_id: str | None = None,
     ) -> OutboxEvent:
         """Publish order refunded event."""
         return await OutboxService.publish_event(
@@ -168,7 +167,7 @@ class OutboxService:
         email: str,
         source: str,
         score: int,
-        correlation_id: Optional[str] = None,
+        correlation_id: str | None = None,
     ) -> OutboxEvent:
         """Publish lead identified event."""
         return await OutboxService.publish_event(
@@ -193,7 +192,7 @@ class OutboxService:
         order_id: UUID,
         customer_email: str,
         amount_cents: int,
-        correlation_id: Optional[str] = None,
+        correlation_id: str | None = None,
     ) -> OutboxEvent:
         """Publish lead converted event."""
         return await OutboxService.publish_event(
@@ -218,8 +217,8 @@ class OutboxService:
         approval_type: str,
         requested_by: str,
         priority: str = "normal",
-        metadata: Optional[Dict[str, Any]] = None,
-        correlation_id: Optional[str] = None,
+        metadata: dict[str, Any] | None = None,
+        correlation_id: str | None = None,
     ) -> OutboxEvent:
         """Publish approval required event."""
         return await OutboxService.publish_event(
@@ -246,7 +245,7 @@ class OutboxService:
         objective: str,
         budget_cents: int,
         target_revenue_cents: int,
-        correlation_id: Optional[str] = None,
+        correlation_id: str | None = None,
     ) -> OutboxEvent:
         """Publish campaign created event."""
         return await OutboxService.publish_event(
@@ -272,7 +271,7 @@ class OutboxService:
         campaign_name: str,
         target_revenue_cents: int,
             actual_revenue_cents: int,
-        correlation_id: Optional[str] = None,
+        correlation_id: str | None = None,
     ) -> OutboxEvent:
         """Publish campaign target hit event."""
         return await OutboxService.publish_event(
@@ -297,8 +296,8 @@ class OutboxService:
         severity: str,
         title: str,
         description: str,
-        affected_campaign_id: Optional[UUID] = None,
-        correlation_id: Optional[str] = None,
+        affected_campaign_id: UUID | None = None,
+        correlation_id: str | None = None,
     ) -> OutboxEvent:
         """Publish incident created event."""
         payload = {
@@ -310,7 +309,7 @@ class OutboxService:
         }
         if affected_campaign_id:
             payload["affected_campaign_id"] = str(affected_campaign_id)
-        
+
         return await OutboxService.publish_event(
             db=db,
             aggregate_type="incident",

@@ -2,26 +2,64 @@
 Revenue OS Approval Service
 Human-in-the-loop approval workflow management
 """
-from typing import Optional
-from uuid import UUID
+import os
 from datetime import datetime, timedelta
+from uuid import UUID
+
 import structlog
-
-from sqlalchemy import select, and_
+from sqlalchemy import and_, select
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as SQLTimeoutError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.exc import OperationalError, TimeoutError as SQLTimeoutError
 
-from ..models import Approval, AIDraft, AuditLog, EmailOutbox, ContentPost
-from ..enums import ApprovalStatus
 from ..constants import APPROVAL_DEFAULT_EXPIRY_HOURS
 from ..core.db_ops import atomic_operation
 from ..core.validators import (
-    validate_string_length,
-    validate_positive_integer,
     ValidationError,
+    validate_positive_integer,
+    validate_string_length,
 )
+from ..enums import ApprovalStatus
+from ..models import AIDraft, Approval, AuditLog, EmailOutbox
 
 logger = structlog.get_logger()
+
+
+def _auto_approve_allowlist(env_name: str) -> set[str]:
+    """Parse a comma-separated env allowlist (lowercased, blanks dropped).
+
+    A single `*` entry means 'match everything'. Empty/missing env means
+    'match nothing' (policy disabled).
+    """
+    raw = os.getenv(env_name, "")
+    return {p.strip().lower() for p in raw.split(",") if p.strip()}
+
+
+def auto_approve_decision(*, object_type: str, requested_by_agent: str | None) -> str | None:
+    """Evaluate the auto-approval policy for a new approval.
+
+    Returns a human-readable reason when the item SHOULD be auto-approved,
+    else None (stays pending for a human).
+
+    Policy (both env-driven, default empty = disabled):
+      AUTO_APPROVE_OBJECT_TYPES — comma list of object_type values (or `*`).
+      AUTO_APPROVE_AGENTS       — comma list of agent names (or `*`).
+    An item auto-approves when it matches EITHER list. Matching is
+    case-insensitive exact match (or `*` wildcard entry).
+
+    Safety: the SEA money-moving WriteApproval flow does NOT consult this
+    policy — its 2-person rule in services/sea/write_approvals.py always
+    requires humans. This policy only covers the dashboard Approval queue.
+    """
+    obj = (object_type or "").strip().lower()
+    agent = (requested_by_agent or "").strip().lower()
+    for entry in _auto_approve_allowlist("AUTO_APPROVE_OBJECT_TYPES"):
+        if entry == "*" or (obj and entry == obj):
+            return f"object_type {object_type!r} is in AUTO_APPROVE_OBJECT_TYPES"
+    for entry in _auto_approve_allowlist("AUTO_APPROVE_AGENTS"):
+        if entry == "*" or (agent and entry == agent):
+            return f"agent {requested_by_agent!r} is in AUTO_APPROVE_AGENTS"
+    return None
 
 
 class ApprovalService:
@@ -36,11 +74,11 @@ class ApprovalService:
         object_type: str,
         object_id: UUID,
         title: str,
-        preview: Optional[str] = None,
-        requested_by_agent: Optional[str] = None,
-        product_id: Optional[UUID] = None,
-        content_post_id: Optional[UUID] = None,
-        ai_draft_id: Optional[UUID] = None,
+        preview: str | None = None,
+        requested_by_agent: str | None = None,
+        product_id: UUID | None = None,
+        content_post_id: UUID | None = None,
+        ai_draft_id: UUID | None = None,
         expires_in_hours: int = APPROVAL_DEFAULT_EXPIRY_HOURS,
     ) -> Approval:
         """
@@ -110,13 +148,45 @@ class ApprovalService:
                 expires_at=expires_at.isoformat(),
             )
 
+            # Auto-approval policy: matching items skip the human queue.
+            # Runs inside the same atomic block, so a failure here rolls
+            # back the creation too (never a half-approved row).
+            auto_reason = auto_approve_decision(
+                object_type=object_type,
+                requested_by_agent=requested_by_agent,
+            )
+            if auto_reason is not None:
+                approval.status = ApprovalStatus.APPROVED
+                approval.reviewed_at = datetime.utcnow()
+                approval.ceo_notes = f"auto-approved by policy: {auto_reason}"
+                db.add(AuditLog(
+                    event_type="approval.auto_approved",
+                    object_type=object_type,
+                    object_id=approval.object_id,
+                    message=(
+                        f"Auto-approved {object_type} {approval.object_id} "
+                        f"({auto_reason})"
+                    ),
+                    metadata_={
+                        "approval_id": str(approval.id),
+                        "requested_by_agent": requested_by_agent,
+                        "policy": auto_reason,
+                    },
+                ))
+                await db.flush()
+                logger.info(
+                    "approval_auto_approved",
+                    approval_id=str(approval.id),
+                    reason=auto_reason,
+                )
+
             return approval
 
     @staticmethod
     async def approve(
         db: AsyncSession,
         approval_id: UUID,
-        ceo_notes: Optional[str] = None,
+        ceo_notes: str | None = None,
     ) -> Approval:
         """
         Approve a pending request.
@@ -218,7 +288,7 @@ class ApprovalService:
         db: AsyncSession,
         approval_id: UUID,
         reason: str,
-        ceo_notes: Optional[str] = None,
+        ceo_notes: str | None = None,
     ) -> Approval:
         """
         Reject a pending request.
@@ -380,7 +450,7 @@ class ApprovalService:
     async def get_approval_by_id(
         db: AsyncSession,
         approval_id: UUID,
-    ) -> Optional[Approval]:
+    ) -> Approval | None:
         """Get approval by ID."""
         result = await db.execute(
             select(Approval).where(Approval.id == approval_id)
@@ -392,7 +462,7 @@ class ApprovalService:
         db: AsyncSession,
         draft_id: UUID,
         title: str,
-        preview: Optional[str] = None,
+        preview: str | None = None,
     ) -> Approval:
         """
         Create approval for an AI draft.

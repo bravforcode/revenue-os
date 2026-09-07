@@ -112,6 +112,30 @@ class SeaPaymentAccepted(BaseModel):
     channels_used: list[str]
 
 
+class CheckoutRequest(BaseModel):
+    """Create a real Stripe Checkout Session for a SEA tier.
+
+    Amounts ALWAYS come from services/sea/pricing.py:TIERS — the client
+    never supplies a money field (trusting client amounts is how you
+    sell a ฿59,000 retainer for ฿1).
+    """
+    tier: str  # diagnostic | pilot | retainer
+    tenant_id: str
+    channel: str
+    success_url: str
+    cancel_url: str
+    billing_cycle: str = "monthly"  # monthly | annual (17% off)
+
+
+class CheckoutCreated(BaseModel):
+    url: str
+    session_id: str
+    tier: str
+    billing_cycle: str
+    amount_minor: int
+    currency: str
+
+
 @router.post("/stripe-webhook", response_model=SeaPaymentAccepted)
 async def stripe_webhook(
     request: Request,
@@ -172,45 +196,199 @@ async def stripe_webhook(
         paid_at=paid_at,
         stripe_session_id=str(obj.get("id", "")),
     )
+    session_id = str(obj.get("id", ""))
+    if session_id and not quota.claim_session(session_id):
+        return SeaPaymentAccepted(
+            accepted=True,
+            batch_id=None,
+            reason=f"already_processed session_id={session_id!r}",
+            quarter=str(quarter),
+            channels_used=sorted(quota.channels_used(tenant_id, quarter, paid_at)),
+        )
 
     try:
         quota.record_payment(event)
     except QuotaExceeded as exc:
         # Return 200 (ack) but accepted=False so the dashboard can
         # show a refund instruction. Stripe will not retry.
+        # Release the claim: a later legitimate retry must be able
+        # to re-attempt (else replay would flip to accepted=True).
+        if session_id:
+            quota.unclaim_session(session_id)
         return SeaPaymentAccepted(
             accepted=False,
             reason=str(exc),
             quarter=str(quarter),
             channels_used=sorted(quota.channels_used(tenant_id, quarter, paid_at)),
         )
+    # (Session already claimed above; the claim doubles as the
+    # seen-marker, so no separate mark call is needed.)
 
-    # Mock-mode enqueue: use DiagnosticQueue when present, else no-op.
+    # DiagnosticQueue.enqueue: signature is enqueue(self, db, *, tenant_id,
+    # source_system, external_order_key, rows, schema_version="v1",
+    # requester="system"). The channel is preserved as source_system so the
+    # downstream worker can decide which import adapter to invoke; rows is a
+    # single-row payload carrying the Stripe session metadata (this is the
+    # proof-to-profit surface, not a real order import).
+    # Note: DiagnosticQueue() takes no db; the session is passed to .enqueue
+    # as the second positional arg (same pattern as api/sea/diagnostics.py).
     batch_id: str | None = None
+    enqueue_error: str | None = None
+    proof_row: list[dict] = [
+        {
+            "channel": channel,
+            "amount_minor": event.amount_minor,
+            "currency": event.currency,
+            "paid_at": event.paid_at.isoformat(),
+            "stripe_session_id": event.stripe_session_id,
+        }
+    ]
     try:
         from revenue_os.services.sea.diagnostic_queue import (
             DiagnosticQueue,
             EnqueueResult,
         )
-        result: EnqueueResult = await DiagnosticQueue(db).enqueue(
+        result: EnqueueResult = await DiagnosticQueue().enqueue(
+            db,
             tenant_id=tenant_id,
-            channel=channel,
+            source_system=channel,
             external_order_key=event.stripe_session_id,
+            rows=proof_row,
+            requester="stripe_webhook",
         )
         batch_id = result.batch_id
     except ImportError:
         # diagnostic_queue unavailable in this execution context; skip.
         batch_id = None
-    except Exception:
-        # DiagnosticQueue exists but the enqueue failed (e.g. kill switch).
-        # We still ack Stripe; the diagnostic flow can be retried manually.
+    except Exception as exc:
+        # DiagnosticQueue exists but the enqueue failed (e.g. kill switch,
+        # kill_policy, IdempotencyCollision). Release the claim so a manual
+        # re-POST can re-attempt instead of hitting already_processed;
+        # surface the failure in reason. We still ack Stripe; the
+        # diagnostic flow can be retried manually.
+        if session_id:
+            quota.unclaim_session(session_id)
         batch_id = None
+        enqueue_error = f"enqueue_failed: {exc}"
 
     return SeaPaymentAccepted(
         accepted=True,
         batch_id=batch_id,
+        reason=enqueue_error,
         quarter=str(quarter),
         channels_used=sorted(quota.channels_used(tenant_id, quarter, paid_at)),
+    )
+
+
+@router.post("/checkout", response_model=CheckoutCreated)
+async def create_checkout(
+    body: CheckoutRequest,
+) -> CheckoutCreated:
+    """Create a REAL Stripe Checkout Session (live money-in entry point).
+
+    Flow:
+      1. Validate tier + billing_cycle against pricing.TIERS (400 otherwise).
+      2. Compute amount server-side (THB minor units = satang).
+      3. Create the session via stripe_sdk (requires a REAL
+         STRIPE_SECRET_KEY — sk_test_* or sk_live_*, not the Phase 5
+         placeholder). Without it: 503 with setup instructions, NEVER
+         a fake URL.
+      4. Stripe redirects the buyer to success_url after payment, then
+         POSTs checkout.session.completed to /stripe-webhook, which
+         verifies the signature, checks quota, and enqueues the
+         diagnostic. The metadata below is what the webhook reads —
+         tenant_id + channel are REQUIRED there.
+
+    Auth: intentionally public (no JWT) — the marketing site's Pay
+    button calls this before the buyer has an account. Abuse surface
+    is limited: it only creates Stripe sessions (no DB writes, no
+    quota consumption); Stripe's own rate limits + dashboard alerts
+    apply. Revisit with a CAPTCHA/rate-limit if abused.
+    """
+    from revenue_os.services.sea.pricing import TIERS, annual_price
+
+    tier = (body.tier or "").strip().lower()
+    if tier not in TIERS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"unknown tier {body.tier!r}; expected one of {sorted(TIERS)}",
+        )
+    cycle = (body.billing_cycle or "monthly").strip().lower()
+    if cycle not in {"monthly", "annual"}:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"unknown billing_cycle {body.billing_cycle!r}; expected monthly|annual",
+        )
+    tenant_id = (body.tenant_id or "").strip()
+    channel = (body.channel or "").strip()
+    if not tenant_id or not channel:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="tenant_id and channel are required (the webhook routes on them)",
+        )
+    for name, url in (("success_url", body.success_url), ("cancel_url", body.cancel_url)):
+        if not (url or "").startswith("https://"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"{name} must be an https:// URL (Stripe requirement)",
+            )
+
+    monthly = TIERS[tier]
+    amount_thb = monthly if cycle == "monthly" else annual_price(monthly)
+    amount_minor = int(amount_thb * 100)  # THB satang
+
+    try:
+        from revenue_os.services.sea.stripe_sdk import (
+            StripeMisconfigured,
+            create_checkout_session,
+        )
+    except ImportError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Stripe SDK module unavailable; cannot accept live payments",
+        ) from exc
+
+    try:
+        session = create_checkout_session(
+            amount_total=amount_minor,
+            currency="thb",
+            success_url=body.success_url,
+            cancel_url=body.cancel_url,
+            metadata={
+                "tenant_id": tenant_id,
+                "channel": channel,
+                "tier": tier,
+                "billing_cycle": cycle,
+            },
+        )
+    except StripeMisconfigured as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "live payments not configured: set STRIPE_SECRET_KEY to a real "
+                f"sk_test_* or sk_live_* key and install the `stripe` package. ({exc})"
+            ),
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Stripe session creation failed: {exc}",
+        ) from exc
+
+    url = session.get("url", "") if isinstance(session, dict) else getattr(session, "url", "")
+    session_id = session.get("id", "") if isinstance(session, dict) else getattr(session, "id", "")
+    if not url or not session_id:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Stripe returned a session without url/id; cannot redirect buyer",
+        )
+    return CheckoutCreated(
+        url=url,
+        session_id=session_id,
+        tier=tier,
+        billing_cycle=cycle,
+        amount_minor=amount_minor,
+        currency="THB",
     )
 
 
@@ -219,4 +397,7 @@ __all__ = [
     "verify_stripe_signature",
     "StripeCheckoutCompleted",
     "SeaPaymentAccepted",
+    "CheckoutRequest",
+    "CheckoutCreated",
+    "create_checkout",
 ]

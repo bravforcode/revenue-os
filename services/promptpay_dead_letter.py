@@ -12,16 +12,15 @@ Retry strategy:
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 
 import structlog
-from sqlalchemy import select, and_
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..core.db_ops import acquire_automation_lock
 from ..enums import LedgerEntryType, OrderStatus
 from ..models import LedgerEntry, Order, WebhookEvent
-from ..core.db_ops import acquire_automation_lock
 
 logger = structlog.get_logger()
 
@@ -161,7 +160,7 @@ async def _retry_single_callback(
         )
         if event:
             event.processed = True
-            event.processed_at = datetime.now(timezone.utc)
+            event.processed_at = datetime.now(UTC)
             event.processing_error = None
         return {"matched": True, "reason": "already_charged"}
 
@@ -182,7 +181,7 @@ async def _retry_single_callback(
     ))
 
     order.status = OrderStatus.PAID
-    order.updated_at = datetime.now(timezone.utc)
+    order.updated_at = datetime.now(UTC)
 
     # Mark as resolved
     event = await db.scalar(
@@ -193,7 +192,7 @@ async def _retry_single_callback(
     )
     if event:
         event.processed = True
-        event.processed_at = datetime.now(timezone.utc)
+        event.processed_at = datetime.now(UTC)
         event.processing_error = None
 
     logger.info(

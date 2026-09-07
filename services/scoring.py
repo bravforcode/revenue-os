@@ -2,14 +2,14 @@
 graxia/packages/revenue_os/services/scoring.py
 Lead scoring engine for evaluating the quality and likelihood of conversion.
 """
-from typing import Tuple
 
 from ..models import Lead
 
-def score_lead(lead: Lead) -> Tuple[int, str]:
+
+def score_lead(lead: Lead) -> tuple[int, str]:
     """
     Evaluates a Lead and returns a score (0-100) and a rationale.
-    
+
     Basic heuristic rules:
       - Has company: +20
       - Has title: +15
@@ -23,7 +23,7 @@ def score_lead(lead: Lead) -> Tuple[int, str]:
     if lead.company:
         score += 20
         reasons.append("Has company (+20)")
-        
+
     if lead.title:
         title_lower = lead.title.lower()
         if any(kw in title_lower for kw in ["ceo", "cto", "cfo", "cmo", "vp", "founder", "director"]):
@@ -47,12 +47,12 @@ def score_lead(lead: Lead) -> Tuple[int, str]:
     elif source_lower == "outbound":
         score += 10
         reasons.append("Outbound source (+10)")
-        
+
     # Cap score at 100
     final_score = min(score, 100)
     if final_score == 0:
         final_score = 10
         reasons.append("Base score (+10)")
-        
+
     rationale = "; ".join(reasons)
     return final_score, rationale

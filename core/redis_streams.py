@@ -15,6 +15,54 @@ REVENUE_OS_STREAM = "revenue_os:events"
 CONSUMER_GROUP = "revenue_os:agents"
 
 
+_sync_redis_client = None
+_sync_redis_healthy = True
+
+
+def get_sync_redis_client():
+    """Process-local SYNC Redis client (simple get/set/exists/delete).
+
+    Used by DiagnosticQueue for the cross-process kill flag. Returns
+    None when REDIS_URL is unset or Redis is unreachable — callers
+    must degrade to in-memory behavior, never raise here.
+    """
+    global _sync_redis_client, _sync_redis_healthy
+    if _sync_redis_client is not None:
+        return _sync_redis_client
+    if not _sync_redis_healthy:
+        return None
+    try:
+        import os
+        import redis
+
+        redis_url = os.getenv("REDIS_URL")
+        if not redis_url:
+            _sync_redis_healthy = False
+            logger.debug("sync_redis_no_url")
+            return None
+        _sync_redis_client = redis.Redis.from_url(
+            redis_url,
+            decode_responses=True,
+            socket_connect_timeout=2,
+            socket_timeout=2,
+        )
+        _sync_redis_client.ping()
+        logger.info("sync_redis_connected")
+        return _sync_redis_client
+    except Exception as exc:
+        logger.warning("sync_redis_unavailable", error=str(exc))
+        _sync_redis_client = None
+        _sync_redis_healthy = False
+        return None
+
+
+def reset_sync_redis_client() -> None:
+    """Test helper: drop the cached sync client so tests start clean."""
+    global _sync_redis_client, _sync_redis_healthy
+    _sync_redis_client = None
+    _sync_redis_healthy = True
+
+
 class RedisStreamClient:
     """
     Redis Streams client for Revenue OS event-driven architecture.

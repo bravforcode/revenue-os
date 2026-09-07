@@ -13,6 +13,7 @@ import os
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 import pytest_asyncio
@@ -27,6 +28,8 @@ from revenue_os.services.sea import stage_gate_service
 
 # Use the same engine/conftest that other tests use.
 from tests.conftest import test_engine  # noqa: F401
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest_asyncio.fixture
@@ -111,10 +114,10 @@ def test_layer4_script_rejects_missing_gate(tmp_path):
     # Use the test database; no StageGate rows.
     env = os.environ.copy()
     env["APP_ENV"] = "production"
-    env["PYTHONPATH"] = "C:\\"  # so revenue_os.* imports work
+    env["PYTHONPATH"] = str(PROJECT_ROOT.parent)
     proc = subprocess.run(
         [sys.executable, "-m", "scripts.check_stage_gates", "--app-env", "production"],
-        cwd="C:\\revenue_os",
+        cwd=PROJECT_ROOT,
         env=env,
         capture_output=True,
         text=True,

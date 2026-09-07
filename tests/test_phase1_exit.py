@@ -19,6 +19,7 @@ import os
 import sys
 
 import pytest
+from .test_migration_baseline import migration_database, upgrade  # noqa: F401
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
@@ -77,15 +78,13 @@ def test_phase1_decision_enum_has_four_values():
     assert {d.value for d in Decision} == {"go", "pause", "gather_data", "blocked"}
 
 
-def test_db_schema_has_6_new_tables_and_audit_hash_chain():
+def test_db_schema_has_6_new_tables_and_audit_hash_chain(migration_database):
     """Migration 004_sea_phase0 must be applied (DB head)."""
     import asyncio
     from sqlalchemy import text
     from sqlalchemy.ext.asyncio import create_async_engine
-    url = os.getenv(
-        "DATABASE_URL",
-        "postgresql+asyncpg://graxia:graxia@localhost:5432/graxia_dev",
-    )
+    url, _ = migration_database
+    upgrade(url, "head")
 
     async def check():
         eng = create_async_engine(url)
@@ -98,6 +97,10 @@ def test_db_schema_has_6_new_tables_and_audit_hash_chain():
                 ).scalar()
                 assert version in (
                     "004_sea_phase0", "005_sea_phase4", "006_sea_phase6_leg_state",
+                    # Later heads (007 tenant memberships, 008 user
+                    # accounts) also satisfy "004 or later".
+                    "007_sea_tenant_memberships", "008_user_accounts",
+                    "009_auto_post", "010_outreach_billing",
                 ), f"alembic head is {version}, expected 004_sea_phase0 or later"
                 for tbl in (
                     "revenue_os_stage_gates",

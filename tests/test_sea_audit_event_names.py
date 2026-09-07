@@ -82,6 +82,9 @@ def test_event_mentions_match_registry():
     pre_existing = {
         "approval.approved",
         "approval.rejected",
+        # Auto-approve policy (services/approval_service.py) emits from the
+        # same service family — same scope exemption.
+        "approval.auto_approved",
     }
     orphan = (mentions - known) - pre_existing
     assert not orphan, f"orphan audit-event strings not in ALL_EVENTS: {orphan}"

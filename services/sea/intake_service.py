@@ -16,6 +16,7 @@ call is the bridge between Phase 1 (intake) and Phase 2 (decision).
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from decimal import Decimal
 
 try:
     from revenue_os.core.sea.intake import (

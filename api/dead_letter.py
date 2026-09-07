@@ -5,15 +5,13 @@ POST /api/promptpay/dead-letters/retry     — trigger retry of all pending dead
 """
 from __future__ import annotations
 
-from typing import Optional
-
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from ..services.promptpay_dead_letter import (
+    MAX_RETRIES,
     get_dead_letters,
     retry_dead_letters,
-    MAX_RETRIES,
 )
 
 router = APIRouter()
@@ -21,10 +19,10 @@ router = APIRouter()
 
 class DeadLetterResponse(BaseModel):
     callback_id: str
-    payload: Optional[dict] = None
+    payload: dict | None = None
     retry_count: int = 0
-    error: Optional[str] = None
-    created_at: Optional[str] = None
+    error: str | None = None
+    created_at: str | None = None
 
 
 class DeadLetterListResponse(BaseModel):
@@ -50,7 +48,10 @@ async def list_dead_letters(
     By default only shows retries that haven't been exhausted.
     Set include_exhausted=true to see all, including those needing manual review.
     """
-    async with request.state.db_session as db:
+    from ..db import (
+        get_db_session,  # noqa: E402 (lazy: no middleware sets request.state.db_session)
+    )
+    async with get_db_session() as db:
         items = await get_dead_letters(db, include_exhausted=include_exhausted)
 
     return DeadLetterListResponse(
@@ -67,7 +68,10 @@ async def retry_dead_letters_endpoint(request: Request):
     match an order will be reconciled. Exhausted callbacks are left for
     manual review.
     """
-    async with request.state.db_session as db:
+    from ..db import (
+        get_db_session,  # noqa: E402 (lazy: no middleware sets request.state.db_session)
+    )
+    async with get_db_session() as db:
         result = await retry_dead_letters(db)
 
     if result.get("skipped"):

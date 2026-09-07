@@ -544,6 +544,19 @@ class TestMultiWorkerPubSub:
 class TestOAuth2RealDB:
     """Verify OAuth2 client registration persists to PostgreSQL."""
 
+    @staticmethod
+    def _database_scalar(statement, parameters):
+        from sqlalchemy import create_engine, text
+        from sqlalchemy.engine import make_url
+
+        url = make_url(os.environ["DATABASE_URL"]).set(drivername="postgresql+psycopg2")
+        engine = create_engine(url)
+        try:
+            with engine.connect() as connection:
+                return connection.scalar(text(statement), parameters)
+        finally:
+            engine.dispose()
+
     def setup_method(self):
         """Reset DB session pool between tests to avoid stale event loop connections."""
         import asyncio
@@ -567,7 +580,6 @@ class TestOAuth2RealDB:
 
     def test_register_client_persists_to_db(self):
         """POST /api/oauth/clients should create a record in PostgreSQL."""
-        import subprocess
         from fastapi.testclient import TestClient
         from graxia.packages.revenue_os.services.auth_service import _users_db, create_token_pair
 
@@ -589,17 +601,14 @@ class TestOAuth2RealDB:
         assert resp.status_code == 200
         client_id = resp.json()["client_id"]
 
-        # Verify in PostgreSQL via psql
-        result = subprocess.run(
-            ["docker", "compose", "exec", "-T", "postgres", "psql", "-U", "graxia", "-d", "graxia_dev",
-             "-c", f"SELECT client_id FROM revenue_os_oauth_clients WHERE client_id = '{client_id}'"],
-            capture_output=True, text=True, cwd="C:/revenue_os"
-        )
-        assert client_id in result.stdout, f"Client {client_id} not in DB"
+        assert self._database_scalar(
+            "SELECT client_id FROM revenue_os_oauth_clients WHERE client_id = :client_id",
+            {"client_id": client_id},
+        ) == client_id
 
     def test_revoke_token_persists_to_db(self):
         """POST /api/oauth/revoke should persist to PostgreSQL."""
-        import subprocess
+        import jwt
         from fastapi.testclient import TestClient
         from graxia.packages.revenue_os.services.auth_service import (
             _users_db, create_token_pair, create_access_token,
@@ -618,15 +627,11 @@ class TestOAuth2RealDB:
         )
         assert resp.status_code == 200
 
-        # Verify count increased
-        result = subprocess.run(
-            ["docker", "compose", "exec", "-T", "postgres", "psql", "-U", "graxia", "-d", "graxia_dev",
-             "-c", "SELECT COUNT(*) FROM revenue_os_oauth_token_revocations"],
-            capture_output=True, text=True, cwd="C:/revenue_os"
-        )
-        count_line = [l for l in result.stdout.strip().split("\n") if l.strip().isdigit()]
-        assert count_line, f"Could not parse count from: {result.stdout}"
-        assert int(count_line[0].strip()) >= 1
+        jti = jwt.decode(token_to_revoke, options={"verify_signature": False})["jti"]
+        assert self._database_scalar(
+            "SELECT jti FROM revenue_os_oauth_token_revocations WHERE jti = :jti",
+            {"jti": jti},
+        ) == jti
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -673,3 +678,310 @@ class TestTenantIntegration:
         # No context — no filter
         query = filter_by_tenant(select(Order), Order)
         assert query.whereclause is None
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# 7. Prod Startup Secrets Gate (fail-closed)
+# ═══════════════════════════════════════════════════════════════════════════
+
+def _import_assert_prod_secrets(monkeypatch):
+    """Import assert_prod_secrets from api.main.
+
+    api.main executes create_app() at import, which mounts the SEA routers.
+    In this worktree the bare `revenue_os.*` identity is unresolvable, so the
+    api/sea/diagnostics.py fallback (`from services...`) blows up on the
+    services/__init__ relative import (pre-existing, out of scope for this
+    task). Stub the four SEA router modules so the gate logic imports alone.
+    """
+    import sys
+    import types
+
+    from fastapi import APIRouter
+    for _prefix in (
+        "graxia.packages.revenue_os.api.sea",
+        "graxia.pkgs.revenue_os.api.sea",
+    ):
+        for _leaf in ("diagnostics", "writes", "payments", "reports"):
+            _name = f"{_prefix}.{_leaf}"
+            if _name not in sys.modules:
+                _stub = types.ModuleType(_name)
+                _stub.router = APIRouter()
+                monkeypatch.setitem(sys.modules, _name, _stub)
+    from api.main import assert_prod_secrets
+    return assert_prod_secrets
+
+
+class TestProdStartupSecretsGate:
+    """Fail-closed startup check: prod must not boot on placeholder secrets."""
+
+    def test_prod_startup_rejects_placeholder_secrets(self, monkeypatch):
+        """APP_ENV=production + placeholder values → RuntimeError."""
+        assert_prod_secrets = _import_assert_prod_secrets(monkeypatch)
+        monkeypatch.setenv("APP_ENV", "production")
+        monkeypatch.setenv("JWT_SECRET_KEY", "short-dev-secret")
+        monkeypatch.setenv("JWT_SECRET", "short-dev-secret")
+        monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_xxx")
+        monkeypatch.setenv("CORS_ORIGINS", "*")
+        with pytest.raises(RuntimeError, match="JWT_SECRET|STRIPE|CORS"):
+            assert_prod_secrets()
+
+    def test_dev_startup_returns_none(self, monkeypatch):
+        """APP_ENV=development → gate returns None without raising."""
+        assert_prod_secrets = _import_assert_prod_secrets(monkeypatch)
+        monkeypatch.setenv("APP_ENV", "development")
+        monkeypatch.delenv("JWT_SECRET_KEY", raising=False)
+        monkeypatch.delenv("JWT_SECRET", raising=False)
+        monkeypatch.delenv("ENCRYPTION_KEY", raising=False)
+        monkeypatch.delenv("STRIPE_SECRET_KEY", raising=False)
+        monkeypatch.delenv("CORS_ORIGINS", raising=False)
+        assert assert_prod_secrets() is None
+
+    def test_prod_startup_accepts_valid_config(self, monkeypatch):
+        import base64
+        import os
+        monkeypatch.setenv("APP_ENV", "production")
+        monkeypatch.setenv("JWT_SECRET", "x" * 40)
+        monkeypatch.delenv("JWT_SECRET_KEY", raising=False)
+        monkeypatch.setenv("ENCRYPTION_KEY", base64.b64encode(os.urandom(32)).decode())
+        monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_live_xxx")
+        monkeypatch.setenv("CORS_ORIGINS", "https://app.example.com")
+        assert _import_assert_prod_secrets(monkeypatch)() is None
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# 8. Post-Deploy Verification Harness (scripts/verify_deploy.py)
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+class TestDeployVerifySecretsGate:
+    """The standalone verify_deploy.py must use the same gate as api.main
+    so a green harness is consistent with a green app boot."""
+
+    def test_secrets_gate_rejects_placeholder(self, monkeypatch):
+        from scripts.verify_deploy import check_secrets_gate
+
+        monkeypatch.setenv("JWT_SECRET", "short")
+        monkeypatch.setenv("ENCRYPTION_KEY", "not-base64-44")
+        monkeypatch.setenv("STRIPE_SECRET_KEY", "")
+        monkeypatch.setenv("CORS_ORIGINS", "*")
+        result = check_secrets_gate()
+        assert result["ok"] is False
+        assert result["check"] == "secrets_gate"
+        # Every failure should be named in the detail.
+        assert "JWT_SECRET" in result["detail"]
+        assert "ENCRYPTION_KEY" in result["detail"]
+        assert "STRIPE_SECRET_KEY" in result["detail"]
+        assert "CORS_ORIGINS" in result["detail"]
+
+    def test_secrets_gate_accepts_valid_prod(self, monkeypatch):
+        import base64
+        import os
+        from scripts.verify_deploy import check_secrets_gate
+
+        monkeypatch.setenv("JWT_SECRET", "x" * 40)
+        monkeypatch.setenv("ENCRYPTION_KEY", base64.b64encode(os.urandom(32)).decode())
+        monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_live_xxx")
+        monkeypatch.setenv("CORS_ORIGINS", "https://app.example.com")
+        result = check_secrets_gate()
+        assert result["ok"] is True
+
+    def test_secrets_gate_rejects_test_key(self, monkeypatch):
+        import base64
+        import os
+        from scripts.verify_deploy import check_secrets_gate
+
+        monkeypatch.setenv("JWT_SECRET", "x" * 40)
+        monkeypatch.setenv("ENCRYPTION_KEY", base64.b64encode(os.urandom(32)).decode())
+        monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_anything")
+        monkeypatch.setenv("CORS_ORIGINS", "https://app.example.com")
+        result = check_secrets_gate()
+        assert result["ok"] is False
+        assert "STRIPE_SECRET_KEY" in result["detail"]
+
+
+class TestDeployVerifyEmitsStructuredJson:
+    """Every check must emit a single-line JSON record (log-aggregator friendly)."""
+
+    def test_emit_shape(self):
+        from scripts.verify_deploy import _emit
+
+        rec = _emit("test_check", True, "ok")
+        # JSON-encodable, required keys present.
+        s = json.dumps(rec, separators=(",", ":"))
+        parsed = json.loads(s)
+        assert parsed["check"] == "test_check"
+        assert parsed["ok"] is True
+        assert "ts" in parsed
+        # Extra kwargs flow through.
+        rec2 = _emit("x", False, "bad", url="http://x", status=503)
+        parsed2 = json.loads(json.dumps(rec2, separators=(",", ":")))
+        assert parsed2["url"] == "http://x"
+        assert parsed2["status"] == 503
+
+    def test_liveness_pass(self, monkeypatch):
+        """check_liveness must succeed when /health returns 200."""
+        from scripts.verify_deploy import check_liveness
+
+        def _fake_get(url, timeout=10.0):
+            return 200, '{"status":"ok","timestamp":"2026-09-04T00:00:00Z"}'
+
+        import scripts.verify_deploy as _vd
+        monkeypatch.setattr(_vd, "_http_get", _fake_get)
+        result = check_liveness("https://api.example.com")
+        assert result["ok"] is True
+        assert "200" in result["detail"]
+
+    def test_liveness_fail(self, monkeypatch):
+        from scripts.verify_deploy import check_liveness
+
+        def _fake_get(url, timeout=10.0):
+            return 502, "bad gateway"
+
+        import scripts.verify_deploy as _vd
+        monkeypatch.setattr(_vd, "_http_get", _fake_get)
+        result = check_liveness("https://api.example.com")
+        assert result["ok"] is False
+        assert "502" in result["detail"]
+
+    def test_ready_pass(self, monkeypatch):
+        from scripts.verify_deploy import check_ready
+
+        def _fake_get(url, timeout=10.0):
+            return 200, json.dumps(
+                {
+                    "status": "ready",
+                    "checks": {
+                        "database": {"status": "healthy"},
+                        "redis": {"status": "healthy"},
+                        "environment": {"status": "healthy"},
+                        "audit_chain": {"status": "healthy"},
+                        "alembic": {"status": "healthy"},
+                    },
+                }
+            )
+
+        import scripts.verify_deploy as _vd
+        monkeypatch.setattr(_vd, "_http_get", _fake_get)
+        result = check_ready("https://api.example.com")
+        assert result["ok"] is True
+        assert "5 sub-checks" in result["detail"]
+
+    def test_ready_fails_on_subcheck(self, monkeypatch):
+        from scripts.verify_deploy import check_ready
+
+        def _fake_get(url, timeout=10.0):
+            return 200, json.dumps(
+                {
+                    "status": "not_ready",
+                    "checks": {
+                        "database": {"status": "healthy"},
+                        "redis": {"status": "unhealthy", "error": "down"},
+                        "environment": {"status": "healthy"},
+                        "audit_chain": {"status": "healthy"},
+                        "alembic": {"status": "healthy"},
+                    },
+                }
+            )
+
+        import scripts.verify_deploy as _vd
+        monkeypatch.setattr(_vd, "_http_get", _fake_get)
+        result = check_ready("https://api.example.com")
+        assert result["ok"] is False
+        assert "redis" in result["detail"]
+
+    def test_ready_fails_on_http_5xx(self, monkeypatch):
+        from scripts.verify_deploy import check_ready
+
+        def _fake_get(url, timeout=10.0):
+            return 503, "service unavailable"
+
+        import scripts.verify_deploy as _vd
+        monkeypatch.setattr(_vd, "_http_get", _fake_get)
+        result = check_ready("https://api.example.com")
+        assert result["ok"] is False
+        assert "503" in result["detail"]
+
+    def test_tiers_pass(self, monkeypatch):
+        from scripts.verify_deploy import check_tiers
+
+        def _fake_get(url, timeout=10.0):
+            return 200, json.dumps(
+                {
+                    "tiers": [
+                        {"code": "diagnostic"},
+                        {"code": "pilot"},
+                        {"code": "retainer"},
+                    ]
+                }
+            )
+
+        import scripts.verify_deploy as _vd
+        monkeypatch.setattr(_vd, "_http_get", _fake_get)
+        result = check_tiers("https://api.example.com")
+        assert result["ok"] is True
+        assert "diagnostic" in result["detail"]
+
+    def test_tiers_fails_when_too_few(self, monkeypatch):
+        from scripts.verify_deploy import check_tiers
+
+        def _fake_get(url, timeout=10.0):
+            return 200, json.dumps({"tiers": [{"code": "diagnostic"}]})
+
+        import scripts.verify_deploy as _vd
+        monkeypatch.setattr(_vd, "_http_get", _fake_get)
+        result = check_tiers("https://api.example.com")
+        assert result["ok"] is False
+        assert "1" in result["detail"]
+
+
+class TestDeployVerifyHarnessExitCodes:
+    """main() must exit non-zero on any failing check and zero on all-green."""
+
+    def test_all_green_exits_zero(self, monkeypatch, capsys):
+        import scripts.verify_deploy as _vd
+
+        monkeypatch.setattr(_vd, "check_secrets_gate", lambda: _vd._emit("secrets_gate", True, "ok"))
+        monkeypatch.setattr(_vd, "check_liveness", lambda base: _vd._emit("liveness", True, "ok"))
+        monkeypatch.setattr(_vd, "check_ready", lambda base: _vd._emit("ready", True, "ok"))
+        monkeypatch.setattr(_vd, "check_tiers", lambda base: _vd._emit("tiers", True, "ok"))
+        monkeypatch.setattr(_vd, "check_alembic_head", lambda: _vd._emit("alembic", True, "ok"))
+        rc = _vd.main() if False else None  # avoid argparse; call argv instead
+        # main() needs argv; test via direct invocation:
+        monkeypatch.setattr("sys.argv", ["verify_deploy.py", "https://api.example.com"])
+        rc = _vd.main()
+        assert rc == 0
+        out = capsys.readouterr().out
+        # All summary line is at the end.
+        assert '"check":"summary","ok":true' in out.replace(" ", "")
+
+    def test_any_failing_exits_nonzero(self, monkeypatch, capsys):
+        import scripts.verify_deploy as _vd
+
+        monkeypatch.setattr(_vd, "check_secrets_gate", lambda: _vd._emit("secrets_gate", True, "ok"))
+        monkeypatch.setattr(_vd, "check_liveness", lambda base: _vd._emit("liveness", True, "ok"))
+        monkeypatch.setattr(
+            _vd, "check_ready", lambda base: _vd._emit("ready", False, "redis down")
+        )
+        monkeypatch.setattr(_vd, "check_tiers", lambda base: _vd._emit("tiers", True, "ok"))
+        monkeypatch.setattr(_vd, "check_alembic_head", lambda: _vd._emit("alembic", True, "ok"))
+        monkeypatch.setattr("sys.argv", ["verify_deploy.py", "https://api.example.com"])
+        rc = _vd.main()
+        assert rc == 1
+        out = capsys.readouterr().out
+        assert '"check":"ready","ok":false' in out.replace(" ", "")
+        assert '"check":"summary","ok":false' in out.replace(" ", "")
+
+    def test_skip_alembic_flag(self, monkeypatch, capsys):
+        import scripts.verify_deploy as _vd
+
+        monkeypatch.setattr(_vd, "check_secrets_gate", lambda: _vd._emit("secrets_gate", True, "ok"))
+        monkeypatch.setattr(_vd, "check_liveness", lambda base: _vd._emit("liveness", True, "ok"))
+        monkeypatch.setattr(_vd, "check_ready", lambda base: _vd._emit("ready", True, "ok"))
+        monkeypatch.setattr(_vd, "check_tiers", lambda base: _vd._emit("tiers", True, "ok"))
+        # check_alembic_head is NOT monkeypatched — the skip path must short-circuit.
+        monkeypatch.setattr("sys.argv", ["verify_deploy.py", "https://api.example.com", "--skip-alembic"])
+        rc = _vd.main()
+        assert rc == 0
+        out = capsys.readouterr().out
+        assert '"check":"alembic","ok":true' in out.replace(" ", "")
+        assert "skipped" in out.lower()

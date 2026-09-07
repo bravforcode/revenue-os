@@ -3,17 +3,16 @@ Subscription Management API — list, get, create, cancel, billing portal.
 """
 from __future__ import annotations
 
-from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, EmailStr
+from pydantic import EmailStr
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models import Subscription, AuditLog
-from ..services.billing_service import BillingService, PLAN_PRICES_CENTS
-from .deps import get_current_user, require_role
+from ..models import Subscription
+from ..services.billing_service import PLAN_PRICES_CENTS, BillingService
+from .deps import require_role
 
 router = APIRouter(prefix="/api/subscriptions", tags=["subscriptions"])
 
@@ -35,9 +34,9 @@ def _serialize(s: Subscription) -> dict:
 
 @router.get("")
 async def list_subscriptions(
-    status_filter: Optional[str] = Query(None, alias="status"),
-    plan: Optional[str] = None,
-    email: Optional[str] = None,
+    status_filter: str | None = Query(None, alias="status"),
+    plan: str | None = None,
+    email: str | None = None,
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     current_user: dict = Depends(require_role("viewer")),
@@ -96,7 +95,7 @@ async def create_subscription(
         sub = await BillingService.create_subscription(db, str(email), plan, trial_days)
         return {"status": "created", "subscription": _serialize(sub)}
     except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e)) from e
 
 
 @router.post("/{sub_id}/cancel")
@@ -109,7 +108,7 @@ async def cancel_subscription(
         sub = await BillingService.cancel_subscription(db, UUID(sub_id))
         return {"status": "canceled", "subscription": _serialize(sub)}
     except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise HTTPException(status_code=404, detail=str(e)) from e
 
 
 @router.get("/{email}/portal")
@@ -124,4 +123,4 @@ async def get_billing_portal(
             url = await BillingService.create_portal_session(session, email)
             return {"portal_url": url}
         except ValueError as e:
-            raise HTTPException(status_code=404, detail=str(e))
+            raise HTTPException(status_code=404, detail=str(e)) from e

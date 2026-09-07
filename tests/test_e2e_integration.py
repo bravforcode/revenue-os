@@ -336,8 +336,8 @@ class TestTenantFilteredCRUD:
     issues with TestClient + async DB sessions.
     """
 
-    def test_tenant_middleware_sets_context(self):
-        """TenantMiddleware should extract X-Tenant-ID header and set TenantContext."""
+    def test_tenant_middleware_header_cannot_establish_context(self):
+        """An unverified X-Tenant-ID header must not establish tenant context."""
         from starlette.testclient import TestClient as StarletteClient
         from starlette.applications import Starlette
         from starlette.routing import Route
@@ -365,12 +365,10 @@ class TestTenantFilteredCRUD:
         assert resp.status_code == 200
         assert resp.json()["tenant_id"] is None
 
-        # With X-Tenant-ID header — context should be set
+        # X-Tenant-ID is verification-only; without JWT membership it grants no context.
         resp = client.get("/check", headers={"X-Tenant-ID": "tenant_abc"})
         assert resp.status_code == 200
-        data = resp.json()
-        assert data["tenant_id"] == "tenant_abc"
-        assert "tenant_abc" in data["name"]
+        assert resp.json()["tenant_id"] is None
 
     def test_filter_by_tenant_applies_where_clause(self):
         """filter_by_tenant() should add WHERE clause when context is set."""

@@ -13,7 +13,7 @@ method for future use, but is not used today.
 from __future__ import annotations
 
 import os
-from typing import Any, Optional
+from typing import Any
 
 
 class VaultError(Exception):
@@ -48,7 +48,7 @@ def _import_hvac() -> Any:
 
 
 def get_vault_client(
-    *, addr: Optional[str] = None, token: Optional[str] = None,
+    *, addr: str | None = None, token: str | None = None,
 ) -> Any:
     """Return a configured hvac.Client.
 

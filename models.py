@@ -10,8 +10,8 @@ from decimal import Decimal
 
 from sqlalchemy import (
     Column, String, Integer, Numeric, Text, DateTime, Date, Boolean,
-    ForeignKey, UniqueConstraint, Index, CheckConstraint, JSON, Float,
-    LargeBinary, Enum as SAEnum, func
+    ForeignKey, ForeignKeyConstraint, UniqueConstraint, Index, CheckConstraint, JSON, Float,
+    LargeBinary, Enum as SAEnum, func, text
 )
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -26,12 +26,53 @@ from .enums import (
     AgentType, BWCPMessageType, ValueType, AutonomyMode, RuleType,
     ChannelType, SupplierStatus, AffiliateStatus,
 )
-
-
 # ══════════════════════════════════════════════════════════════════
-# AUTH MODELS - JWT Token Denylist
-
-class TokenRevocation(Base):
+# AUTH MODELS - JWT Token Denylist
+
+
+
+class User(Base):
+
+    """User accounts - persisted credentials for dashboard + API auth.
+
+    Added in migration 008 (previously the standalone user store was an
+    in-memory dict in services/auth_service.py, which lost every account
+    on process restart). The dict remains as a read-through cache for
+    tests; the DB row is the source of truth across restarts.
+    """
+
+    __tablename__ = "revenue_os_users"
+
+    __table_args__ = (
+
+        UniqueConstraint("email", name="uq_users_email"),
+
+        Index("ix_users_role", "role"),
+
+    )
+
+
+
+    id = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+
+    email = mapped_column(String(320), nullable=False)
+
+    name = mapped_column(String(255), nullable=True)
+
+    hashed_password = mapped_column(String(255), nullable=False)
+
+    role = mapped_column(String(50), nullable=False, default="viewer")
+
+    is_active = mapped_column(Boolean, nullable=False, default=True)
+
+    tenant_id = mapped_column(String(64), nullable=True)
+
+    created_at = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    updated_at = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class TokenRevocation(Base):
     """JWT token denylist - tracks revoked JTIs for logout/kill-switch."""
     __tablename__ = "revenue_os_token_revocations"
     __table_args__ = (
@@ -178,6 +219,8 @@ class Subscription(Base):
         UniqueConstraint("stripe_subscription_id", name="uq_subscriptions_stripe_id"),
         Index("ix_subscriptions_customer_email", "customer_email"),
         Index("ix_subscriptions_status", "status"),
+        Index("uq_outreach_subscription_open", "tenant_id", "product_key", unique=True,
+              postgresql_where=text("product_key = 'active_outreach' AND status NOT IN ('canceled','expired','incomplete_expired')")),
     )
 
     id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -187,6 +230,14 @@ class Subscription(Base):
     plan: Mapped[str] = mapped_column(String(50), nullable=False)  # standard | enterprise
     status: Mapped[str] = mapped_column(String(30), default="active")  # active|canceled|past_due
     stripe_subscription_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    tenant_id: Mapped[Optional[str]] = mapped_column(String(64))
+    product_key: Mapped[Optional[str]] = mapped_column(String(64))
+    stripe_customer_id: Mapped[Optional[str]] = mapped_column(String(255))
+    stripe_price_id: Mapped[Optional[str]] = mapped_column(String(255))
+    checkout_session_id: Mapped[Optional[str]] = mapped_column(String(255), unique=True)
+    checkout_url: Mapped[Optional[str]] = mapped_column(Text)
+    checkout_success_url: Mapped[Optional[str]] = mapped_column(Text)
+    checkout_cancel_url: Mapped[Optional[str]] = mapped_column(Text)
 
     price_cents: Mapped[int] = mapped_column(Integer, nullable=False)
     currency: Mapped[str] = mapped_column(String(3), default="THB")
@@ -283,14 +334,32 @@ class Lead(Base):
     """
     __tablename__ = "revenue_os_leads"
     __table_args__ = (
-        UniqueConstraint("email", name="uq_leads_email"),
+        UniqueConstraint("tenant_id", "id", name="uq_leads_tenant_id"),
+        Index("uq_leads_tenant_email", "tenant_id", text("lower(email)"),
+              unique=True, postgresql_where=text("email IS NOT NULL")),
         Index("ix_leads_status", "status"),
         Index("ix_leads_score", "score"),
     )
 
     id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
-    email: Mapped[str] = mapped_column(String(255), nullable=False)
+    tenant_id: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="__legacy_unassigned__",
+        server_default="__legacy_unassigned__",
+    )
+    email: Mapped[str | None] = mapped_column(String(320), nullable=True)
     name: Mapped[Optional[str]] = mapped_column(String(255))
+
+    company: Mapped[str | None] = mapped_column(String(255))
+    title: Mapped[str | None] = mapped_column(String(255))
+    website: Mapped[str | None] = mapped_column(String(2048))
+    country: Mapped[str | None] = mapped_column(String(2))
+    timezone: Mapped[str | None] = mapped_column(String(64))
+    first_touch_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_touch_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    next_step_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    sequence_step: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    sequence_paused: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    metadata_: Mapped[dict] = mapped_column("metadata", JSONB, nullable=False, default=dict, server_default="{}")
 
     source: Mapped[Optional[str]] = mapped_column(String(100))
     lead_magnet_id: Mapped[Optional[UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("revenue_os_lead_magnets.id"))
@@ -303,6 +372,167 @@ class Lead(Base):
     notes: Mapped[Optional[str]] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class ProviderConnection(Base):
+    """Encrypted provider account credentials, explicitly enabled per tenant."""
+
+    __tablename__ = "revenue_os_provider_connections"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "provider", "account_id", name="uq_provider_connection_account"),
+        UniqueConstraint("tenant_id", "id", name="uq_provider_connection_tenant_id"),
+    )
+    id = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    tenant_id = mapped_column(String(64), nullable=False)
+    provider = mapped_column(String(50), nullable=False)
+    account_id = mapped_column(String(255), nullable=False)
+    credentials_ciphertext = mapped_column(LargeBinary, nullable=False)
+    settings = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
+    enabled = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    verified_at = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
+
+
+class LeadContact(Base):
+    """Tenant-owned contact address with opt-in evidence and inbound context."""
+
+    __tablename__ = "revenue_os_lead_contacts"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "channel", "address", name="uq_lead_contact_address"),
+        UniqueConstraint("tenant_id", "id", name="uq_lead_contact_tenant_id"),
+        UniqueConstraint("tenant_id", "lead_id", "id", name="uq_lead_contact_tenant_lead_id"),
+        ForeignKeyConstraint(["tenant_id", "lead_id"], ["revenue_os_leads.tenant_id", "revenue_os_leads.id"], name="fk_lead_contact_tenant_lead"),
+    )
+    id = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    tenant_id = mapped_column(String(64), nullable=False)
+    lead_id = mapped_column(UUID(as_uuid=True), nullable=False)
+    channel = mapped_column(String(50), nullable=False)
+    address = mapped_column(String(320), nullable=False)
+    consent = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    consent_source = mapped_column(Text, nullable=True)
+    last_inbound_at = mapped_column(DateTime(timezone=True), nullable=True)
+    is_friend = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    recipient_eligible = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    created_at = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class OutreachCampaign(Base):
+    """Disabled-by-default tenant outreach sequence configuration."""
+
+    __tablename__ = "revenue_os_outreach_campaigns"
+    __table_args__ = (UniqueConstraint("tenant_id", "id", name="uq_outreach_campaign_tenant_id"),)
+    id = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    tenant_id = mapped_column(String(64), nullable=False)
+    name = mapped_column(String(255), nullable=False)
+    enabled = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    language = mapped_column(String(16), nullable=False, default="en", server_default="en")
+    sender = mapped_column(String(320), nullable=True)
+    offer = mapped_column(Text, nullable=True)
+    created_at = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
+
+
+class OutreachMessage(Base):
+    """Durable tenant delivery ledger; payload can be erased after retention."""
+
+    __tablename__ = "revenue_os_outreach_messages"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_outreach_message_tenant_id"),
+        UniqueConstraint("tenant_id", "idempotency_key", name="uq_outreach_message_idempotency"),
+        ForeignKeyConstraint(["tenant_id", "lead_id"], ["revenue_os_leads.tenant_id", "revenue_os_leads.id"], name="fk_outreach_message_tenant_lead"),
+        ForeignKeyConstraint(["tenant_id", "lead_id", "contact_id"], ["revenue_os_lead_contacts.tenant_id", "revenue_os_lead_contacts.lead_id", "revenue_os_lead_contacts.id"], name="fk_outreach_message_tenant_contact"),
+        ForeignKeyConstraint(["tenant_id", "connection_id"], ["revenue_os_provider_connections.tenant_id", "revenue_os_provider_connections.id"], name="fk_outreach_message_tenant_connection"),
+        ForeignKeyConstraint(["tenant_id", "campaign_id"], ["revenue_os_outreach_campaigns.tenant_id", "revenue_os_outreach_campaigns.id"], name="fk_outreach_message_tenant_campaign"),
+        CheckConstraint("direction IN ('out','in')", name="ck_outreach_message_direction"),
+        CheckConstraint("status IN ('draft','review','approved','scheduled','processing','sent','received','failed','cancelled','suppressed','pending_approval','queued','sending','unknown','deferred','delivered','read')", name="ck_outreach_message_status"),
+        CheckConstraint("attempt_count >= 0 AND sequence_step >= 0", name="ck_outreach_message_counts"),
+        Index("ix_outreach_message_dispatch", "status", "scheduled_at", "claim_expires_at"),
+        Index("ix_outreach_message_tenant_lead", "tenant_id", "lead_id"),
+    )
+    id = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    tenant_id = mapped_column(String(64), nullable=False)
+    lead_id = mapped_column(UUID(as_uuid=True), nullable=False)
+    contact_id = mapped_column(UUID(as_uuid=True), nullable=False)
+    connection_id = mapped_column(UUID(as_uuid=True), nullable=False)
+    campaign_id = mapped_column(UUID(as_uuid=True), nullable=True)
+    # Approval is a legacy unscoped table: services validate its approved object ownership.
+    approval_id = mapped_column(UUID(as_uuid=True), ForeignKey("revenue_os_approvals.id"), nullable=True)
+    payload_ciphertext = mapped_column(LargeBinary, nullable=True)
+    direction = mapped_column(String(3), nullable=False, default="out", server_default="out")
+    status = mapped_column(String(24), nullable=False, default="draft", server_default="draft")
+    idempotency_key = mapped_column(String(255), nullable=False)
+    provider_message_id = mapped_column(String(255), nullable=True)
+    provider_thread_id = mapped_column(String(255), nullable=True)
+    sequence_step = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    scheduled_at = mapped_column(DateTime(timezone=True), nullable=True)
+    sent_at = mapped_column(DateTime(timezone=True), nullable=True)
+    received_at = mapped_column(DateTime(timezone=True), nullable=True)
+    retention_until = mapped_column(DateTime(timezone=True), nullable=True)
+    attempt_count = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    claim_expires_at = mapped_column(DateTime(timezone=True), nullable=True)
+    failure_reason = mapped_column(Text, nullable=True)
+    metadata_ = mapped_column("metadata", JSONB, nullable=False, default=dict, server_default="{}")
+
+
+class OutreachSuppression(Base):
+    """Hashed contact suppression retained without keeping the contact payload."""
+
+    __tablename__ = "revenue_os_outreach_suppressions"
+    __table_args__ = (UniqueConstraint("tenant_id", "channel", "address_hash", name="uq_outreach_suppression_address"),)
+    id = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    tenant_id = mapped_column(String(64), nullable=False)
+    channel = mapped_column(String(50), nullable=False)
+    address_hash = mapped_column(String(64), nullable=False)
+    reason = mapped_column(Text, nullable=False)
+    created_at = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class Deal(Base):
+    """Tenant-owned sales outcome with an optional merchant checkout URL."""
+
+    __tablename__ = "revenue_os_deals"
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "lead_id"], ["revenue_os_leads.tenant_id", "revenue_os_leads.id"], name="fk_deal_tenant_lead"),
+        CheckConstraint("amount_cents >= 0", name="ck_deal_amount_nonnegative"),
+        CheckConstraint("status IN ('open','won','lost')", name="ck_deal_status"),
+        Index("ix_deal_tenant_lead", "tenant_id", "lead_id"),
+    )
+    id = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    tenant_id = mapped_column(String(64), nullable=False)
+    lead_id = mapped_column(UUID(as_uuid=True), nullable=False)
+    title = mapped_column(String(255), nullable=False)
+    amount_cents = mapped_column(Integer, nullable=True)
+    currency = mapped_column(String(3), nullable=False, default="THB", server_default="THB")
+    checkout_url = mapped_column(String(2048), nullable=True)
+    status = mapped_column(String(16), nullable=False, default="open", server_default="open")
+    lost_reason = mapped_column(Text, nullable=True)
+    created_at = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
+    closed_at = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class PublicationAttempt(Base):
+    """Idempotent publication attempt with durable multi-step provider state."""
+
+    __tablename__ = "revenue_os_publication_attempts"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "idempotency_key", name="uq_publication_attempt_idempotency"),
+        ForeignKeyConstraint(["tenant_id", "connection_id"], ["revenue_os_provider_connections.tenant_id", "revenue_os_provider_connections.id"], name="fk_publication_attempt_tenant_connection"),
+        CheckConstraint("status IN ('draft','review','approved','scheduled','processing','published','failed','cancelled','pending','unknown','deferred')", name="ck_publication_attempt_status"),
+        Index("ix_publication_attempt_dispatch", "status", "scheduled_at"),
+    )
+    id = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    tenant_id = mapped_column(String(64), nullable=False)
+    connection_id = mapped_column(UUID(as_uuid=True), nullable=False)
+    payload_ciphertext = mapped_column(LargeBinary, nullable=False)
+    idempotency_key = mapped_column(String(255), nullable=False)
+    status = mapped_column(String(24), nullable=False, default="draft", server_default="draft")
+    provider_post_id = mapped_column(String(255), nullable=True)
+    checkpoint = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
+    scheduled_at = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
 
 
 class LeadMagnet(Base):
@@ -532,7 +762,18 @@ class Approval(Base):
 
     product_id: Mapped[Optional[UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("revenue_os_products.id", ondelete="SET NULL"))
     content_post_id: Mapped[Optional[UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("revenue_os_content_posts.id", ondelete="SET NULL"))
-    ai_draft_id: Mapped[Optional[UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("revenue_os_ai_drafts.id", ondelete="SET NULL"))
+    # Keep the mutually-referencing approval/draft FKs as named ALTER
+    # constraints so SQLAlchemy can create and drop the metadata without an
+    # unresolvable table-order cycle.  The names match the baseline migration.
+    ai_draft_id: Mapped[Optional[UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "revenue_os_ai_drafts.id",
+            ondelete="SET NULL",
+            name="fk_baseline_approvals_ai_draft_id",
+            use_alter=True,
+        ),
+    )
 
     title: Mapped[Optional[str]] = mapped_column(String(255))
     preview: Mapped[Optional[str]] = mapped_column(Text)
@@ -572,7 +813,15 @@ class AIDraft(Base):
     prompt_tokens: Mapped[Optional[int]] = mapped_column(Integer)
     completion_tokens: Mapped[Optional[int]] = mapped_column(Integer)
 
-    approval_id: Mapped[Optional[UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("revenue_os_approvals.id", ondelete="SET NULL"))
+    approval_id: Mapped[Optional[UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "revenue_os_approvals.id",
+            ondelete="SET NULL",
+            name="fk_baseline_ai_drafts_approval_id",
+            use_alter=True,
+        ),
+    )
     approval_status: Mapped[str] = mapped_column(String(50), default="pending_approval")
 
     generated_by_agent: Mapped[Optional[str]] = mapped_column(String(100))

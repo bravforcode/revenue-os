@@ -8,16 +8,16 @@ Implements BWCP pattern for agent communication:
 - Can: What the agent is capable of
 - Plan: How the agent will execute
 """
-from typing import Optional, Dict, Any, List
-from uuid import UUID, uuid4
 from datetime import datetime
-import structlog
+from typing import Any
+from uuid import UUID, uuid4
 
-from sqlalchemy import select, and_, desc
+import structlog
+from sqlalchemy import and_, desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models import BWCPMessage, OutboxEvent
 from ..enums import AgentType, BWCPMessageType
+from ..models import BWCPMessage
 
 logger = structlog.get_logger()
 
@@ -25,7 +25,7 @@ logger = structlog.get_logger()
 class BWCPService:
     """
     BWCP Message Service
-    
+
     Manages agent-to-agent communication using BWCP pattern.
     Messages are persisted to database for audit and replay.
     """
@@ -39,16 +39,16 @@ class BWCPService:
         conversation_id: str,
         belief: str,
         will: str,
-        can: Optional[Dict[str, Any]] = None,
-        plan: Optional[Dict[str, Any]] = None,
-        campaign_id: Optional[UUID] = None,
-        lead_id: Optional[UUID] = None,
-        approval_id: Optional[UUID] = None,
-        incident_id: Optional[UUID] = None,
+        can: dict[str, Any] | None = None,
+        plan: dict[str, Any] | None = None,
+        campaign_id: UUID | None = None,
+        lead_id: UUID | None = None,
+        approval_id: UUID | None = None,
+        incident_id: UUID | None = None,
     ) -> BWCPMessage:
         """
         Send BWCP message from one agent to another.
-        
+
         Args:
             db: Database session
             sender_agent: Agent sending the message
@@ -63,7 +63,7 @@ class BWCPService:
             lead_id: Optional related lead
             approval_id: Optional related approval
             incident_id: Optional related incident
-        
+
         Returns:
             BWCPMessage: Created message
         """
@@ -84,7 +84,7 @@ class BWCPService:
         )
         db.add(message)
         await db.flush()
-        
+
         logger.info(
             "bwcp_message_sent",
             message_id=str(message.id),
@@ -93,7 +93,7 @@ class BWCPService:
             message_type=message_type.value,
             conversation_id=conversation_id,
         )
-        
+
         return message
 
     @staticmethod
@@ -101,15 +101,15 @@ class BWCPService:
         db: AsyncSession,
         recipient_agent: AgentType,
         limit: int = 50,
-    ) -> List[BWCPMessage]:
+    ) -> list[BWCPMessage]:
         """
         Get undelivered messages for an agent.
-        
+
         Args:
             db: Database session
             recipient_agent: Agent to get messages for
             limit: Maximum messages to return
-        
+
         Returns:
             List[BWCPMessage]: Pending messages
         """
@@ -118,13 +118,13 @@ class BWCPService:
             .where(
                 and_(
                     BWCPMessage.recipient_agent == recipient_agent,
-                    BWCPMessage.delivered == False,
+                    not BWCPMessage.delivered,
                 )
             )
             .order_by(desc(BWCPMessage.created_at))
             .limit(limit)
         )
-        
+
         return result.scalars().all()
 
     @staticmethod
@@ -134,11 +134,11 @@ class BWCPService:
     ) -> bool:
         """
         Mark message as delivered.
-        
+
         Args:
             db: Database session
             message_id: Message UUID
-        
+
         Returns:
             bool: True if marked delivered
         """
@@ -146,19 +146,19 @@ class BWCPService:
             select(BWCPMessage).where(BWCPMessage.id == message_id)
         )
         message = result.scalar_one_or_none()
-        
+
         if not message:
             return False
-        
+
         message.delivered = True
         message.delivered_at = datetime.utcnow()
         await db.flush()
-        
+
         logger.debug(
             "bwcp_message_delivered",
             message_id=str(message_id),
         )
-        
+
         return True
 
     @staticmethod
@@ -168,11 +168,11 @@ class BWCPService:
     ) -> bool:
         """
         Mark message as read.
-        
+
         Args:
             db: Database session
             message_id: Message UUID
-        
+
         Returns:
             bool: True if marked read
         """
@@ -180,13 +180,13 @@ class BWCPService:
             select(BWCPMessage).where(BWCPMessage.id == message_id)
         )
         message = result.scalar_one_or_none()
-        
+
         if not message:
             return False
-        
+
         message.read_at = datetime.utcnow()
         await db.flush()
-        
+
         return True
 
     @staticmethod
@@ -194,15 +194,15 @@ class BWCPService:
         db: AsyncSession,
         conversation_id: str,
         limit: int = 100,
-    ) -> List[BWCPMessage]:
+    ) -> list[BWCPMessage]:
         """
         Get all messages in a conversation.
-        
+
         Args:
             db: Database session
             conversation_id: Conversation thread ID
             limit: Maximum messages to return
-        
+
         Returns:
             List[BWCPMessage]: Conversation messages
         """
@@ -212,7 +212,7 @@ class BWCPService:
             .order_by(desc(BWCPMessage.created_at))
             .limit(limit)
         )
-        
+
         return result.scalars().all()
 
     @staticmethod
@@ -358,15 +358,15 @@ class BWCPService:
 class BWCPConversationManager:
     """
     Manager for BWCP conversations.
-    
+
     Creates unique conversation IDs and tracks conversation state.
     """
-    
+
     @staticmethod
     def generate_conversation_id(prefix: str = "conv") -> str:
         """Generate unique conversation ID."""
         return f"{prefix}:{uuid4().hex[:12]}:{datetime.utcnow().strftime('%Y%m%d%H%M%S')}"
-    
+
     @staticmethod
     def generate_correlation_id() -> str:
         """Generate unique correlation ID for distributed tracing."""

@@ -9,23 +9,23 @@ Beats:
 NO live Shopee/Lazada/TikTok API keys — use platform auth stubs.
 Real reconciliation reads CSV uploads OR channel_order table.
 """
-from datetime import datetime, timedelta
-from typing import Optional
-from uuid import UUID
 import csv
 import io
-import structlog
+from datetime import datetime, timedelta
+from uuid import UUID
 
-from sqlalchemy import select, func
+import structlog
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models import Order, LedgerEntry, EmailOutbox
-from ..enums import LedgerEntryType, EmailStatus, OrderStatus
-from ..core.db_ops import atomic_operation, acquire_automation_lock
+from ..core.db_ops import acquire_automation_lock
 from ..core.thai_tax import (
-    calc_wht_vat, estimate_ytd_revenue_cents, days_to_vat_threshold,
-    VAT_THRESHOLD_BAHT, WHT_SERVICE,
+    VAT_THRESHOLD_BAHT,
+    days_to_vat_threshold,
+    estimate_ytd_revenue_cents,
 )
+from ..enums import LedgerEntryType, OrderStatus
+from ..models import LedgerEntry, Order
 from ..services.email_service import EmailService
 
 logger = structlog.get_logger()
@@ -60,7 +60,7 @@ class PayoutReconciliationService:
                 try:
                     order_id = UUID(row["order_id"])
                     expected_net = int(row["net_cents"])
-                    gross = int(row.get("gross_cents", expected_net))
+                    int(row.get("gross_cents", expected_net))
                     fees = int(row.get("fee_cents", 0))
                     shipping = int(row.get("shipping_subsidy_cents", 0))
                 except (KeyError, ValueError) as e:
@@ -205,7 +205,8 @@ async def _notify_vat_warning(db: AsyncSession, tenant_id: str, ytd_cents: int, 
     warning so the operator can fix the missing membership.
     """
     import structlog
-    from services import auth_service
+
+    from . import auth_service
 
     logger = structlog.get_logger()
     owner_email = auth_service.get_tenant_owner_email(tenant_id)

@@ -24,18 +24,19 @@ Columns added to revenue_os_audit_logs:
   prev_hash    VARCHAR(64) NOT NULL DEFAULT ''   — SHA-256 hex of previous event
   event_hash   VARCHAR(64) NOT NULL DEFAULT ''   — SHA-256 hex of this event
 """
-from typing import Sequence, Union
+from collections.abc import Sequence
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 
 from alembic import op
-import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import UUID, JSONB, NUMERIC
-
 
 # revision identifiers, used by Alembic.
 revision: str = '004_sea_phase0'
-down_revision: Union[str, None] = '003_add_oauth2_tables'
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+# The standalone frozen baseline restores the core tables needed below.
+down_revision: str | None = '003_add_oauth2_tables'
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:

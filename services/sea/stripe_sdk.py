@@ -12,7 +12,7 @@ attack surface small.
 """
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any
 
 
 class StripeError(Exception):
@@ -70,8 +70,7 @@ def get_stripe_client(secret_key: str) -> Any:
 
 def create_checkout_session(
     *, amount_total: int, currency: str, success_url: str, cancel_url: str,
-    metadata: Optional[dict[str, str]] = None,
-    api_version: str = "2025-01",
+    metadata: dict[str, str] | None = None,
 ) -> dict:
     """Create a Stripe Checkout Session for a SEA diagnostic.
 
@@ -80,10 +79,14 @@ def create_checkout_session(
     key for the downstream webhook (the webhook handler uses
     `metadata.tenant_id` + `metadata.channel` to route the
     payment to the right tenant).
+
+    Note: do NOT pass `api_version` as a kwarg to
+    `stripe.checkout.Session.create()` — the SDK no longer accepts
+    it as a per-call override (Stripe removed the kwarg in API
+    version pinning; set it on the account / dashboard instead).
     """
     stripe = get_stripe_client(os.getenv("STRIPE_SECRET_KEY", ""))
     return stripe.checkout.Session.create(
-        api_version=api_version,
         mode="payment",
         line_items=[{
             "price_data": {
@@ -126,7 +129,6 @@ def construct_webhook_event(
 # Imported lazily at the bottom to avoid a top-level import of `os`
 # (so the module is import-safe for test collection).
 import os  # noqa: E402  (placed after API to keep the import surface clean)
-
 
 __all__ = [
     "StripeError",

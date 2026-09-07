@@ -22,6 +22,13 @@ import os
 # Test database URL (use separate test database)
 def _get_test_database_url():
     """Get test database URL from env or construct from default."""
+    explicit = os.getenv("TEST_DATABASE_URL")
+    if explicit:
+        from sqlalchemy.engine import make_url
+        name = make_url(explicit).database or ""
+        if name != "revenue_os_test" and not name.startswith("revenue_os_suite_test_"):
+            raise RuntimeError("TEST_DATABASE_URL must name a dedicated Revenue OS test database")
+        return explicit
     url = os.getenv("DATABASE_URL")
     if url:
         return url.rsplit("/", 1)[0] + "/revenue_os_test"
@@ -45,15 +52,11 @@ async def test_engine():
 
     yield engine
 
-    # Drop all tables after tests. Pre-existing FK cycle between revenue_os_ai_drafts
-    # and revenue_os_approvals (unnamed constraints) makes metadata drop_all raise
-    # CircularDependencyError — the test DB is ephemeral, so swallow the failure and
-    # let tables persist (per-test deletes keep isolation; create_all is idempotent).
-    try:
-        async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.drop_all)
-    except Exception:
-        pass
+    # Drop all tables after tests.  The mutually-referencing approval/draft
+    # constraints are named ALTER constraints, so SQLAlchemy can order the
+    # teardown without swallowing a CircularDependencyError.
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
     await engine.dispose()
 
 
@@ -237,6 +240,14 @@ def _reset_sea_singletons(monkeypatch):
         get_quota_tracker().reset()
     except (ImportError, AttributeError):
         pass
+    # 1b. Same tracker under the graxia alias identity (served copy).
+    try:
+        from graxia.packages.revenue_os.api.sea.payments import (
+            get_quota_tracker as _graxia_get_tracker,
+        )
+        _graxia_get_tracker().reset()
+    except (ImportError, AttributeError):
+        pass
 
     # 2. Outbox subscriber registry (services/sea/outbox_fanout.py)
     try:
@@ -256,6 +267,19 @@ def _reset_sea_singletons(monkeypatch):
     try:
         from revenue_os.services import auth_service
         auth_service.reset_memberships_db()
+    except (ImportError, AttributeError):
+        pass
+
+    # 5. Prod hardening: in-memory denylist fallback must not leak
+    # between tests (both module identities).
+    try:
+        from revenue_os.services import auth_service as _as_canon
+        _as_canon._denylist_memory.clear()
+    except (ImportError, AttributeError):
+        pass
+    try:
+        from graxia.packages.revenue_os.services import auth_service as _as_shim
+        _as_shim._denylist_memory.clear()
     except (ImportError, AttributeError):
         pass
 

@@ -209,21 +209,22 @@ async def purge_expired(
     stmt = select(PiiQuarantineORM).where(
         PiiQuarantineORM.retention_until < now,
         PiiQuarantineORM.purged_at.is_(None),
-    )
+    ).with_for_update(skip_locked=True)
     rows = (await db.execute(stmt)).scalars().all()
     try:
         from revenue_os.services.audit_helpers import record_audit
     except Exception:
         from services.audit_helpers import record_audit
-    count = 0
+    # Own and flush the entire batch before the first audit acquires the global
+    # chain lock. Concurrent purges skip these rows rather than auditing twice.
     for row in rows:
         row.purged_at = now
+    await db.flush()
+    for row in rows:
         await record_audit(
             db,
             event_type=PII_PURGED,
             message="pii.purged (retention elapsed)",
             metadata={"record_id": str(row.id), "workflow_id": row.workflow_id},
         )
-        count += 1
-    await db.flush()
-    return count
+    return len(rows)

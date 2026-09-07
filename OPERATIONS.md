@@ -10,6 +10,7 @@ first to understand the moving parts, then come back to the runbook.
 ---
 
 ## Table of contents
+- [Deploy day checklist](#deploy-day-checklist)
 - [Architecture](#architecture)
 - [Environment variables](#environment-variables)
 - [Local development](#local-development)
@@ -19,6 +20,157 @@ first to understand the moving parts, then come back to the runbook.
 - [Common failure modes](#common-failure-modes)
 - [Audit chain verification](#audit-chain-verification)
 - [On-call checklist](#on-call-checklist)
+
+---
+
+## Deploy day checklist
+
+Total elapsed time: ~30 min (5 min DBA, 5 min operator, 15 min smoke tests,
+5 min traffic switch). All commands are copy-paste; the only required
+inputs are real secrets and your prod DB hostname.
+
+### Step 0 — Tag and artifacts (operator, 1 min)
+
+```bash
+# Tag is already cut at v1.2.0-production-to-money. Pin the image
+# you build to the exact commit:
+git -C C:\revenue_os\.worktrees\revenue_os rev-parse HEAD
+# (record the SHA in your deploy log)
+```
+
+### Step 1 — DBA: provision readonly role (5 min)
+
+Requires Docker on the DBA workstation. Runs the role-creation SQL +
+the SELECT-only verification in one shot. Idempotent.
+
+```bash
+cd C:\revenue_os\.worktrees\revenue_os
+docker compose up -d postgres       # if not already running
+
+# Generate a strong password and run provision + verify
+export READONLY_ROLE_PASSWORD="$(openssl rand -hex 24)"
+export PGHOST=db.graxia.ai
+export PGPORT=5432
+export PGUSER=admin
+export PGPASSWORD=<admin_password_from_secrets_manager>
+export PGDATABASE=revenue_os
+
+bash scripts/provision_readonly_docker.sh
+```
+
+The script prints the `DATABASE_READONLY_URL` connection string at the
+end. **Copy it into your prod secrets manager and trigger a deploy so
+the API picks it up.** Confirm:
+
+```bash
+docker exec -it $(docker compose ps -q postgres) \
+  psql -U revenue_os_readonly -d revenue_os \
+  -c "SELECT 1;"               # should succeed
+docker exec -it $(docker compose ps -q postgres) \
+  psql -U revenue_os_readonly -d revenue_os \
+  -c "DELETE FROM revenue_os_orders;"   # should fail with permission denied
+```
+
+### Step 2 — Operator: set production secrets (1 min)
+
+In your secrets manager (AWS SSM / GCP Secret Manager / Vault), set
+exactly these keys. Do NOT set `JWT_SECRET_KEY` — the canonical name
+is `JWT_SECRET`.
+
+```
+APP_ENV=production
+
+# Auth (32+ bytes random; base64 of 32 random bytes for the encryption key)
+JWT_SECRET=<openssl rand -hex 32>
+ENCRYPTION_KEY=<python -c "import base64,os; print(base64.b64encode(os.urandom(32)).decode())">
+
+# Stripe (live mode)
+STRIPE_SECRET_KEY=sk_live_xxx
+STRIPE_WEBHOOK_SECRET=whsec_live_xxx   # from Stripe Dashboard -> Webhooks
+
+# CORS (allowlist, comma-separated, NO wildcard)
+CORS_ORIGINS=https://app.graxia.ai,https://graxia.ai
+
+# Database (full role for writes; readonly URL from Step 1)
+DATABASE_URL=postgresql+asyncpg://graxia:***@db.graxia.ai:5432/revenue_os
+DATABASE_READONLY_URL=postgresql+asyncpg://revenue_os_readonly:***@db.graxia.ai:5432/revenue_os
+
+# Redis
+REDIS_URL=redis://redis.graxia.ai:6379/0
+
+# Email
+RESEND_API_KEY=re_xxx
+
+# Optional but recommended
+ANTHROPIC_API_KEY=sk-ant-xxx
+SHOPIFY_API_KEY=xxx
+SHOPIFY_API_SECRET=xxx
+VAULT_ADDR=https://vault.graxia.ai
+VAULT_TOKEN=hvs.xxx
+```
+
+Then redeploy the API + worker. The `assert_prod_secrets()` gate in
+`api/main.py:create_app()` will hard-fail the boot if any of the above
+is missing or a placeholder — that's by design.
+
+### Step 3 — Operator: post-deploy verification (1 min)
+
+Runs the same 5 readiness checks the Kubernetes readinessProbe uses,
+but as a CLI you can paste into a deploy script. Exit 0 = green.
+
+```bash
+# In the same shell as Step 2 (secrets still in env):
+uv run --project C:\revenue_os\.worktrees\revenue_os \
+  python C:\revenue_os\.worktrees\revenue_os\scripts\verify_deploy.py \
+  https://api.graxia.ai
+```
+
+Expected output (every line is a JSON record for log aggregators):
+
+```
+{"ts":"...","check":"start","ok":true,"detail":"verifying https://api.graxia.ai"}
+{"ts":"...","check":"secrets_gate","ok":true,"detail":"all prod secrets present + non-placeholder"}
+{"ts":"...","check":"liveness","ok":true,"detail":"HTTP 200","url":".../health"}
+{"ts":"...","check":"ready","ok":true,"detail":"all 5 sub-checks healthy","url":".../ready","checks":{...}}
+{"ts":"...","check":"tiers","ok":true,"detail":"tiers: diagnostic, pilot, retainer","url":".../api/sea/reports/tiers"}
+{"ts":"...","check":"alembic","ok":true,"detail":"current=... head=[...]","current":"...","heads":["..."]}
+{"ts":"...","check":"summary","ok":true,"detail":"all 6 checks passed"}
+```
+
+If any check fails, the script exits 1 and prints which. Common
+failures and fixes:
+
+| Failure | Fix |
+| --- | --- |
+| `secrets_gate: JWT_SECRET must be 32+ bytes` | regenerate with `openssl rand -hex 32` |
+| `ready: redis unhealthy` | confirm `REDIS_URL` is reachable from the API host |
+| `ready: alembic behind head` | run `alembic upgrade head` against `DATABASE_URL` |
+| `tiers: expected >=3 tiers, got 0` | confirm the API is on `v1.2.0-production-to-money` |
+
+### Step 4 — Smoke test the money path (2 min)
+
+```bash
+# Public pricing — must return 3 tiers
+curl -fsS https://api.graxia.ai/api/sea/reports/tiers | python -m json.tool
+
+# Stripe webhook signature (mock-mode test from a CI shell with a real
+# STRIPE_WEBHOOK_SECRET in env): see tests/test_sea_stripe_webhook.py
+# for the signed POST payload shape.
+
+# Dunning wire (manual): post a fake invoice.payment_failed event
+# to the general webhook and confirm a row appears in
+# revenue_os_email_outbox with email_key LIKE 'payment_failed_%'.
+```
+
+### Step 5 — Switch traffic
+
+Update your load balancer / DNS to point at the new API pods. Watch
+`/ready` and the audit chain verify count in your dashboard for the
+first 10 minutes. If `kill_switch_active` shows up in any event
+metadata, the operator halts and the runbook's [Rollback](#rollback-procedures)
+section applies.
+
+---
 
 ---
 
@@ -374,6 +526,79 @@ emits a structured warning on every request.
 
 ---
 
+## Launch runbook (Phase 7+ → v1.1.0)
+
+Full ICP + pricing + sequence: `.agents/product-marketing-context.md`.
+
+### Day 0 — readiness
+
+1. Run all production checks in this file's pre-flight section.
+2. `GET /ready` must return 200 (audit chain + DB + Redis + env all healthy).
+3. Confirm tags: `v1.0-sea-complete` (fallback), `v1.1.0-phase7-plus` (live).
+4. Stage gate 2 active: `python -c "from revenue_os.core.sea.stage_gate import get_active; print(get_active())"`.
+
+### Day 1 — waitlist open
+
+1. Pricing page live (`dashboard/src/app/pricing/page.tsx`) reading `GET /api/sea/reports/tiers`.
+2. Waitlist form posts to `POST /api/customers` with `source=waitlist`.
+3. Confirm Resend is wired (`RESEND_API_KEY` set, `from noreply@graxia.ai`).
+
+### Day 2–7 — design partners
+
+1. DM 20 design partners (Thailand + Indonesia, ฿1M+/yr Shopify). Email template in `.agents/`.
+2. 10 free diagnostics for design partners: 1–2 per partner, real data, signed-off `OperationalMode=internal_proof` tenant.
+3. Daily: review `revenue_os_audit_logs` for `diagnostic.completed` events; flag any `kill_switch_active`.
+
+### Day 8 — first paying pilot
+
+1. **Live money-in is wired end-to-end.** `POST /api/sea/payments/checkout`
+   creates a REAL Stripe Checkout Session (amounts from pricing.TIERS
+   server-side; the request has no amount field). After the buyer pays,
+   Stripe POSTs `checkout.session.completed` to
+   `/api/sea/payments/stripe-webhook`, which verifies the HMAC signature,
+   checks the 1-channel-per-quarter quota, and enqueues the diagnostic.
+2. To go live: set `STRIPE_SECRET_KEY` (sk_live_*) + `STRIPE_WEBHOOK_SECRET`
+   (whsec_* from the Dashboard webhook endpoint pointed at
+   `https://<api>/api/sea/payments/stripe-webhook`). Without a real key
+   /checkout answers 503 (never a fake URL); placeholder webhook secrets
+   skip verification (dev only).
+3. **Users persist.** Accounts live in `revenue_os_users` (migration 008)
+   + an in-memory read-through cache. First boot: set SEED_ADMIN_EMAIL +
+   SEED_ADMIN_PASSWORD to create the admin (idempotent; survives restarts).
+4. **Auto-approve (no clicks needed).** Set `AUTO_APPROVE_AGENTS=*` (or
+   narrow to trusted agents/types) and matching dashboard approvals flip
+   to APPROVED at creation with `ceo_notes` + an `approval.auto_approved`
+   audit row. The SEA money-moving 2-person rule is NOT covered — always
+   human. Live policy visible at `GET /api/approvals/policy` and as a
+   banner on the dashboard Approvals page.
+5. Convert 5 design partners to `pilot` (฿29k/mo) via Stripe live.
+6. Monitor `PaymentQuotaTracker.channels_used`; expect each pilot to lock 1 channel per quarter (matches 1-channel-per-quarter policy).
+7. Slack/email dunning for any `payment_intent.payment_failed` (Task 5: `EmailService.queue_onboarding_sequence`).
+
+### Day 14 — first 3 case studies
+
+1. After 7 days of pilot: ask for a 30-min case-study call.
+2. 3 published case studies before opening self-serve pilot to the waitlist.
+
+### Day 21 — Product Hunt
+
+1. Post on PH with the highest-margin case study + a 2-min demo video.
+2. Pre-warm social posts (LinkedIn, X), email list, Slack communities.
+3. Throughout the day: respond to every comment within 30 min.
+
+### Post-launch (week 4+)
+
+1. Self-serve diagnostic (existing payment flow at `POST /api/sea/payments/stripe-webhook` + quota).
+2. Sales-assisted pilot: 30-min call gated on the diagnostic report.
+3. Monthly case study (every 1st of the month) + onboarding email sequence (Task 5).
+4. Watch `payment_failed` rate; if > 5%, page on-call and investigate Stripe webhook logs.
+
+### Rollback
+
+If first-3-pilot retention is < 50% at 60 days: kill `pilot` and `retainer` tiers (set env flag `SEA_TIERS_ENABLED=diagnostic`), revert to diagnostic-only motion.     Diagnostic is the lowest-risk entry point.
+
+---
+
 ## Audit chain verification
 
 The audit chain is a SHA-256 hash chain (prev_hash + event_hash per row,
@@ -426,6 +651,16 @@ If the chain is broken, you have a few options:
    secret in the Stripe dashboard, update `.env`, restart API.
 
 ---
+
+## Revenue OS v2 merchant outreach
+
+Use [the outreach runbook](docs/OUTREACH_RUNBOOK.md) for activation, tenant
+membership, provider callbacks, permissioned beta proof, emergency stop,
+retention, key rotation and non-destructive rollback. See
+[architecture](docs/AUTO_POST.md) and [data model](docs/DATA_MODEL.md).
+
+All outreach flags remain disabled by default. The v2 beta release tag is gated
+on real paid design-partner evidence; passing contract tests is not live proof.
 
 ## Tags
 

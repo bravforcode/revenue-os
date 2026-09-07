@@ -7,13 +7,11 @@ POST /api/promptpay/validate — validate a PromptPay EMVCo payload
 from __future__ import annotations
 
 import io
-from typing import Optional
 
+import qrcode
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-
-import qrcode
 from qrcode.image.styledpil import StyledPilImage
 from qrcode.image.styles.moduledrawers import RoundedModuleDrawer
 
@@ -31,7 +29,7 @@ class PromptPayQRRequest(BaseModel):
         ..., min_length=1, max_length=30,
         description="Thai mobile (08x-xxx-xxxx), tax ID (13 digits), or e-wallet (15 digits)",
     )
-    amount_thb: Optional[float] = Field(
+    amount_thb: float | None = Field(
         None, gt=0,
         description="Amount in THB. Omit for static QR (no fixed amount).",
     )
@@ -50,7 +48,7 @@ class PromptPayQRResponse(BaseModel):
     payload: str
     format: str = "EMVCo"
     currency: str = "THB"
-    amount_thb: Optional[float] = None
+    amount_thb: float | None = None
     identifier_type: str
     valid: bool = True
 
@@ -79,7 +77,7 @@ async def generate_promptpay_qr(req: PromptPayQRRequest):
             dynamic=req.dynamic,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     data = promptpay_qr_image_data(payload)
     return PromptPayQRResponse(**data, valid=True)
@@ -104,7 +102,7 @@ async def generate_promptpay_qr_png(
             dynamic=req.dynamic,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     qr = qrcode.QRCode(
         version=None,
@@ -128,7 +126,7 @@ async def generate_promptpay_qr_png(
         buf,
         media_type="image/png",
         headers={
-            "Content-Disposition": f'attachment; filename="promptpay-qr.png"',
+            "Content-Disposition": 'attachment; filename="promptpay-qr.png"',
         },
     )
 

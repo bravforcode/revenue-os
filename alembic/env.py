@@ -4,8 +4,8 @@ import asyncio
 import importlib
 import os
 import sys
-from pathlib import Path
 from logging.config import fileConfig
+from pathlib import Path
 
 from sqlalchemy import pool
 from sqlalchemy.engine import Connection
@@ -23,16 +23,9 @@ if config.config_file_name is not None:
 # Import Base metadata from shim.
 # NOTE: bare `import models` cannot work standalone (models.py uses relative
 # imports), so resolve through the identity-pinned shim namespace instead.
-try:
-    from graxia.database import Base
-    importlib.import_module("graxia.packages.revenue_os.models")  # register tables
-
-    target_metadata = Base.metadata
-except ImportError:
-    from sqlalchemy.orm import declarative_base
-
-    Base = declarative_base()
-    target_metadata = Base.metadata
+Base = importlib.import_module("graxia.database").Base
+importlib.import_module("graxia.packages.revenue_os.models")  # register tables; fail loudly
+target_metadata = Base.metadata
 
 # Allow override via env DATABASE_URL
 db_url = os.getenv("DATABASE_URL")

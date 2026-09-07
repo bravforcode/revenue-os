@@ -9,7 +9,119 @@ adapted for a phases-as-features project.
 
 ---
 
-## [Released] — v1.1.0-phase7-plus (2026-09-02)
+## [Unreleased] — v2.0 paid merchant beta
+
+- Tenant-owned leads, consent records, encrypted connections/messages, manual
+  approvals, durable delivery ledger and reply/opt-out handling.
+- Eight publishing and six messaging adapter contracts, all default disabled.
+- THB 2,000 monthly outreach subscription with verified Stripe lifecycle events.
+- Leads, outreach, pipeline and integrations dashboard workspaces.
+- Frozen migration baseline, additive outreach/billing migrations, isolated
+  database verification and dashboard component/browser CI coverage.
+- Live provider activation, paid design-partner proof and release tag remain
+  explicit operational gates; this entry does not assert production readiness.
+
+## [Released] — v1.2.0 (2026-09-06)
+
+Production release. Promotes `v1.2.0-production-to-money` to the
+unqualified `v1.2.0` per the CHANGELOG suffix-dropping convention.
+The deployment contract is complete; the remaining launch work is
+operational (DBA readonly role, prod secrets, deploy verification,
+dashboard wiring, first-10-paying DMs).
+
+Tag: `v1.2.0` (commit `7740824`).
+
+Engineering polish past the suffixed tag:
+
+  - 915 pre-existing ruff violations triaged to 0 across
+    api/ + services/ + scripts/ (B008 per-file ignore for the FastAPI
+    Depends idiom + B904 raise-from refactor + W293/F401/I001
+    mechanical fixes; one real bug found: `Decimal` used but not
+    imported in services/sea/intake_service.py:65). CI lint step is
+    now blocking.
+  - Unified real-mode factory (`services/sea/real_clients.py`):
+    `is_real_mode()` / `summarize_real_mode()` /
+    `safe_get_stripe_client()` / `safe_get_vault_client()` /
+    `safe_get_shopify_client()` covering all 5 integrations
+    (shopify, stripe, vault, anthropic, resend). Unknown names
+    default to mock. Adds `hvac` as a dep for real Vault.
+  - `GET /api/sea/reports/real_mode` — dashboard status banner
+    (public; leaks no secrets, only boolean state).
+  - `POST /api/customers/waitlist` — public, idempotent-on-email
+    waitlist endpoint (tags + notes + `waitlist.joined` audit).
+  - `GET /api/sea/reports/proof_to_profit` — landing-page bundle
+    (headline + subhead + 3 value props + tiers + integrations +
+    ~฿395k MRR metric) for the marketing site, one round-trip.
+  - CI: no-db-tests job on every push (~30s) + full-test-suite job
+    (Postgres:16 + Redis:7 services) on PR + main + v* branches.
+
+Tests: 111 no-DB tests pass (66 from the plan round + 32 real_clients
++ 8 waitlist + 5 landing). The authoritative count comes from the final
+sweep below. CI runs the no-DB subset on every push.
+
+---
+
+## [Released] — v1.2.0-production-to-money (2026-09-04)
+
+Phase 7+ production hardening: fail-closed secrets gate, Stripe webhook
+idempotency, multi-worker kill switch + denylist via Redis, 3-tier
+pricing, onboarding/dunning email sequences, `/ready` audit-chain gate,
+launch artifacts (ICP + runbook).
+
+Tag: `v1.2.0-production-to-money` (commit `fe93d36`).
+
+Follow-up patch: 4 commits past the tag (commits `9056449`..`1066be6`):
+Docker wrapper for the DBA readonly role, DiagnosticQueue.enqueue call
+site fix, dunning email wire, verify_deploy.py harness, deploy-day
+runbook. Tag re-annotated post-patch; SHA on tag unchanged.
+
+### Added
+- **`scripts/provision_readonly_docker.sh`** — one-command DBA task to
+  provision the readonly role. Runs `provision_readonly_role.sh` +
+  `verify_readonly_role.sh` inside a `postgres:16` container; prints
+  the `DATABASE_READONLY_URL` to set in prod.
+- **`scripts/verify_deploy.py`** — post-deploy verification harness.
+  Runs the same 5 readiness checks the K8s readinessProbe uses
+  (secrets_gate, /health, /ready, /api/sea/reports/tiers, alembic
+  current==head) as a CLI. Exit 0 = green, exit 1 = red, single-line
+  JSON per check for log aggregators. Stdlib only.
+- **Dunning email wire** (`services/webhook_processor.py:
+  process_stripe_payment_failed`): queues a `payment_failed` email
+  via `EmailService.queue_onboarding_sequence`. Dedupe per
+  (invoice_id|payment_intent) per day. Both `invoice.payment_failed`
+  and `payment_intent.payment_failed` events route here.
+- **Deploy day checklist** (`OPERATIONS.md`): copy-paste runbook that
+  ties the DBA task, secrets gate, verify_deploy.py, and smoke tests
+  into a single ordered 30-min procedure.
+
+### Fixed (post-tag follow-ups)
+- **`api/sea/payments.py:206` DiagnosticQueue.enqueue signature
+  mismatch** — the call used `channel=channel` and was missing
+  `rows=proof_row`; the real signature is `enqueue(self, db, *,
+  tenant_id, source_system, external_order_key, rows, requester)`.
+  The pre-existing `__init__(*args, redis=None, **kwargs)` silently
+  absorbed the `db` positional, masking the bug. After the fix the
+  diagnostic actually fires post-Stripe-payment (the legacy path
+  always returned `batch_id=None`).
+- **`payment_failed` dunning**: the general `/api/webhooks/stripe`
+  endpoint now also handles `payment_intent.payment_failed` (was
+  Stripe Connect + modern API gap).
+
+### Tests
+- `tests/test_production_verification.py::TestDeployVerifySecretsGate`
+  (3 tests), `TestDeployVerifyEmitsStructuredJson` (7 tests),
+  `TestDeployVerifyHarnessExitCodes` (3 tests).
+- `tests/test_sea_stripe_webhook.py::test_enqueue_call_site_signature`
+  (static regex on source) + `test_enqueue_receives_correct_kwargs`
+  (dynamic ASGI dispatch, DB-free).
+- `tests/test_email_service.py::test_payment_failed_dunning_*` (4
+  tests, DB-free via monkeypatched EmailService).
+
+---
+
+Phase 7+ production hardening: fail-closed secrets gate, Stripe webhook
+idempotency, multi-worker kill switch + denylist via Redis, 3-tier
+pricing, onboarding/dunning email sequences, `/ready` audit-chain gate.
 
 Tag: `v1.1.0-phase7-plus` (commit `a144991`).
 

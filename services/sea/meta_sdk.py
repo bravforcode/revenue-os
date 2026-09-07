@@ -10,10 +10,8 @@ from __future__ import annotations
 
 import os
 import secrets
-from typing import Any, Optional
 
 import httpx
-
 
 _META_ADS_API_BASE = "https://graph.facebook.com/v18.0"
 
@@ -29,7 +27,7 @@ class SeaMetaClient:
         self,
         ad_account_id: str,
         access_token: str,
-        http_client: Optional[httpx.AsyncClient] = None,
+        http_client: httpx.AsyncClient | None = None,
     ) -> None:
         self.ad_account_id = ad_account_id
         self.access_token = access_token

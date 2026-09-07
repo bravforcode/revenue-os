@@ -9,7 +9,15 @@ venv/
 .uv/
 .lean-ctx/
 alembic/versions/*.py
+!alembic/versions/003_add_oauth2_tables.py
+!alembic/versions/009_auto_post.py
 !alembic/versions/.gitkeep
+!alembic/versions/010_outreach_billing.py
+
+# Local browser evidence; retain locally, never commit customer screenshots.
+dashboard/test-results/
+dashboard/playwright-report/
+artifacts/outreach-*.xml
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
@@ -21,7 +29,6 @@ celerybeat.pid
 .claude-flow/
 dashboard/node_modules/
 dashboard/.next/
-dashboard/package-lock.json
 
 # Local agent worktrees + research state (not part of the codebase)
 .freebuff/

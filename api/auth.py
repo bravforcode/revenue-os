@@ -3,23 +3,25 @@ Authentication API endpoints — login, register, refresh, me, user management.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, EmailStr
-from typing import Optional
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from datetime import datetime, timezone
 from pydantic import BaseModel, EmailStr
-from typing import Optional
 
 from ..services.auth_service import (
-    UserCreate, UserLogin, TokenResponse,
-    create_user, authenticate_user, get_user_by_id,
-    list_users, update_user_role, deactivate_user,
-    refresh_access_token, decode_token, revoke_token_jti,
-    cleanup_expired_revocations, has_role, UserRole,
+    UserCreate,
+    UserLogin,
+    UserRole,
+    authenticate_user,
+    cleanup_expired_revocations,
+    create_user,
+    deactivate_user,
+    decode_token,
+    list_users,
+    refresh_access_token,
+    revoke_token_jti,
+    update_user_role,
 )
-from .deps import get_current_user, require_role
 from .deps import get_current_user, require_role
 
 router = APIRouter(tags=["auth"])
@@ -28,7 +30,7 @@ router = APIRouter(tags=["auth"])
 class RegisterRequest(BaseModel):
     email: EmailStr
     password: str
-    name: Optional[str] = None
+    name: str | None = None
     role: str = UserRole.VIEWER
 
 
@@ -51,7 +53,7 @@ async def register(body: RegisterRequest, db=Depends(require_role("admin"))):
         ))
         return {"status": "created", "user": user}
     except ValueError as e:
-        raise HTTPException(status_code=409, detail=str(e))
+        raise HTTPException(status_code=409, detail=str(e)) from e
 
 
 @router.post("/login", response_model=dict)
@@ -135,7 +137,7 @@ async def logout(request: Request, current_user=Depends(get_current_user)):
         token = auth_header[7:]
         payload = decode_token(token)
         if payload and payload.get("jti"):
-            exp = datetime.fromtimestamp(payload["exp"], tz=timezone.utc)
+            exp = datetime.fromtimestamp(payload["exp"], tz=UTC)
             await revoke_token_jti(
                 jti=payload["jti"], user_id=payload.get("sub"),
                 reason="logout", expires_at=exp,
@@ -146,7 +148,7 @@ async def logout(request: Request, current_user=Depends(get_current_user)):
         if refresh:
             payload = decode_token(refresh)
             if payload and payload.get("jti"):
-                exp = datetime.fromtimestamp(payload["exp"], tz=timezone.utc)
+                exp = datetime.fromtimestamp(payload["exp"], tz=UTC)
                 await revoke_token_jti(
                     jti=payload["jti"], user_id=payload.get("sub"),
                     reason="logout", expires_at=exp,
@@ -161,11 +163,7 @@ async def cleanup_tokens(request: Request, _admin=Depends(require_role("admin"))
     """Admin: cleanup expired token revocations from DB.
     Rate-limited to 1/hour via slowapi middleware.
     """
-    from slowapi import Limiter
-    from slowapi.util import get_remote_address
     # Apply per-endpoint rate limit via app state limiter
-    limiter = request.app.state.limiter
-    client_ip = request.client.host if request.client else "unknown"
     # slowapi handles enforcement; call endpoint logic
     deleted = await cleanup_expired_revocations()
     return {"status": "ok", "deleted": deleted}

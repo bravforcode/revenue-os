@@ -13,8 +13,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 
 import structlog
 from sqlalchemy import select
@@ -63,7 +62,7 @@ async def handle_promptpay_callback(
     db: AsyncSession,
     body: dict,
     *,
-    callback_id: Optional[str] = None,
+    callback_id: str | None = None,
 ) -> dict:
     """Process an incoming PromptPay payment confirmation callback.
 
@@ -111,7 +110,7 @@ async def handle_promptpay_callback(
     # Try to match against a pending order
     order_id_ref = body.get("order_id")
     amount_thb = body.get("amount_thb", 0)
-    paid_at_str = body.get("paid_at", "")
+    body.get("paid_at", "")
     transaction_id = body.get("transaction_id", callback_id)
 
     order = None
@@ -185,7 +184,7 @@ async def handle_promptpay_callback(
 
     # Advance order status to PAID (HR-10: mutations via ledger path)
     order.status = OrderStatus.PAID
-    order.updated_at = datetime.now(timezone.utc)
+    order.updated_at = datetime.now(UTC)
 
     # Mark webhook as processed
     event = await db.scalar(
@@ -196,7 +195,7 @@ async def handle_promptpay_callback(
     )
     if event:
         event.processed = True
-        event.processed_at = datetime.now(timezone.utc)
+        event.processed_at = datetime.now(UTC)
 
     await db.commit()
 
