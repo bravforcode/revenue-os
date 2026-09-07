@@ -153,12 +153,13 @@ jobs:
       DATABASE_URL: postgresql+asyncpg://graxia:graxia@localhost:5432/revenue_os_test
       REDIS_URL: redis://localhost:6379/0
       # Mock mode for the SEA surface (no real Stripe/Vault in CI)
-      APP_ENV: development
+      # Test mode keeps protected endpoints strict without enabling any
+      # production-only startup path or reading live configuration.
+      APP_ENV: test
       STRIPE_WEBHOOK_SECRET: whsec_test_ci
       STRIPE_SECRET_KEY: sk_test_xxx
-      # Development auth intentionally uses the service's dev fallback so the
-      # legacy API contract tests continue to exercise the open dev surface.
-      # Production startup still fails closed when APP_ENV=production.
+      # No JWT is needed for these negative-auth tests; production startup
+      # still fails closed when APP_ENV=production.
       JWT_SECRET: ""
       ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
       SHOPIFY_API_KEY: ""
