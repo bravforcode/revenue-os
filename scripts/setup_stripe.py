@@ -42,6 +42,7 @@ import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import NoReturn
 
 DEFAULT_ENV_FILE = r"C:\revenue_os\.env"
 LAUNCHER = r"C:\Users\menum\AppData\Local\Temp\start_revenue_api.ps1"
