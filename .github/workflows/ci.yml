@@ -26,14 +26,18 @@ jobs:
     timeout-minutes: 15
     defaults:
       run:
-        working-directory: dashboard
+        working-directory: revenue_os/dashboard
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Keep the checkout directory aligned with the canonical Python
+          # package name used by pytest's parent-path imports.
+          path: revenue_os
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: dashboard/package-lock.json
+          cache-dependency-path: revenue_os/dashboard/package-lock.json
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
@@ -44,15 +48,20 @@ jobs:
         if: failure()
         with:
           name: dashboard-browser-evidence
-          path: dashboard/test-results/
+          path: revenue_os/dashboard/test-results/
 
   no-db-tests:
     name: Lint + No-DB Test Subset
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: revenue_os
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          path: revenue_os
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -108,6 +117,9 @@ jobs:
     name: Full Test Suite (Postgres + Redis services)
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: revenue_os
     # Skip on direct pushes to feature branches (keep the fast feedback
     # loop on no-db-tests only); run on PR + main to gate merges.
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/v')
@@ -155,6 +167,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          path: revenue_os
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
