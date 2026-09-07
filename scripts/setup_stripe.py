@@ -36,13 +36,11 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
-import re
 import shutil
 import subprocess
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 DEFAULT_ENV_FILE = r"C:\revenue_os\.env"
@@ -58,7 +56,7 @@ def mask(secret: str) -> str:
     return f"{s[:7]}...{s[-4:]}"
 
 
-def fail(msg: str) -> "NoReturn":
+def fail(msg: str) -> NoReturn:
     print(f"ERROR: {msg}", file=sys.stderr)
     raise SystemExit(2)
 
@@ -75,7 +73,8 @@ def validate_secret_key(key: str, live_confirmed: bool) -> str:
         if len(key) < 24:
             fail("sk_test_* key looks truncated")
         return key
-    fail("STRIPE_SECRET_KEY must start with sk_test_ or sk_live_ (got: %s)" % mask(key))
+    if not key.startswith("sk_live_"):
+        fail(f"STRIPE_SECRET_KEY must start with sk_test_ or sk_live_ (got: {mask(key)})")
     raise AssertionError("unreachable")
 
 
@@ -88,7 +87,7 @@ def validate_webhook_secret(secret: str) -> str:
 
 def upsert_env_file(path: Path, updates: dict[str, str]) -> Path:
     """Update KEY=value lines in place (or append). Returns backup path."""
-    ts = datetime.now(tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    ts = datetime.now(tz=UTC).strftime("%Y%m%dT%H%M%SZ")
     backup = path.with_name(f"{path.name}.bak.{ts}")
     shutil.copy2(path, backup)
     lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
@@ -212,8 +211,7 @@ def create_real_checkout(base: str) -> dict:
         with urllib.request.urlopen(req, timeout=30) as r:
             body = json.load(r)
     except Exception as exc:
-        fail(f"checkout creation failed: {exc}")
-        raise AssertionError("unreachable")
+        fail(f"checkout creation failed: {exc}") from exc
     assert body.get("url", "").startswith("https://checkout.stripe.com/"), body
     assert body.get("amount_minor") == 490000, body
     return body
