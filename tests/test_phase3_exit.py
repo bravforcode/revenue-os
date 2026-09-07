@@ -132,9 +132,8 @@ def test_phase3_celery_wiring():
 def test_phase3_legacy_adapter_deprecated():
     """The legacy channels/shopify.py must carry a deprecation comment
     so future devs don't import the wrong adapter."""
-    with open(
-        "C:\\revenue_os\\channels\\shopify.py", encoding="utf-8"
-    ) as f:
+    legacy_path = os.path.join(PROJECT_ROOT, "channels", "shopify.py")
+    with open(legacy_path, encoding="utf-8") as f:
         head = f.read(2000)
     assert "DEPRECATED" in head, "legacy shopify.py missing DEPRECATED comment"
     assert "sea_shopify.py" in head, (

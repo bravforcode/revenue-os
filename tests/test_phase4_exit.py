@@ -186,7 +186,7 @@ def test_phase4_no_double_prefix_in_mounted_app():
 
 def test_phase4_main_mounts_sea_routers():
     """api/main.py must include the sea.diagnostics + sea.writes routers."""
-    main_path = "C:\\revenue_os\\api\\main.py"
+    main_path = os.path.join(PROJECT_ROOT, "api", "main.py")
     with open(main_path, encoding="utf-8") as f:
         main_src = f.read()
     assert "sea_diagnostics_router" in main_src
