@@ -9,7 +9,9 @@ PostgreSQL, or any other provider and it cannot prove that a pointer is true.
 During the candidate session, separate read-only provider probes were run for
 Stripe account/catalog/webhook visibility and Resend domain visibility.  No
 Checkout Session, charge, email send, webhook registration, or provider write
-was performed.
+was performed.  A private GitHub repository and PR were created for the
+candidate, but no merge, production migration, Railway deployment, or release
+tag was performed.
 
 ## Research provenance and evidence labels
 
@@ -45,8 +47,14 @@ Every conclusion below is labelled as follows:
   supply its own amount or tenant.  Stripe's subscription change guidance is
   the reference for changing an existing recurring Price:
   [change a subscription price](https://docs.stripe.com/billing/subscriptions/change-price).
-- **(L)** The candidate is committed on `feat/production-to-money` (the
-  implementation commit plus the provider-preflight documentation commit).
+- **(L)** The candidate is committed on `feat/production-to-money` at
+  `67bd73ddabc0841131292c8fcfd37b74c3c8c575` (47 commits ahead of local
+  `master`) and pushed to
+  [`bravforcode/revenue-os`](https://github.com/bravforcode/revenue-os).  PR
+  [#1](https://github.com/bravforcode/revenue-os/pull/1) is open against
+  `master`; its current GitHub CI run `34157318663` passed dashboard,
+  lint/no-DB, full Postgres+Redis, and migration-proof jobs.  The PR is not a
+  merge or production-approval record.
   The worktree still has only the user-owned dirty
   `dashboard/tsconfig.tsbuildinfo`; its SHA-256 before handoff was recorded
   locally as
@@ -54,9 +62,11 @@ Every conclusion below is labelled as follows:
   Recheck the hash immediately before any staging because that file must not be
   included in a candidate commit.
 - **(L)** Focused billing/API/gateway tests, dashboard component tests,
-  TypeScript checking, Ruff, and `git diff --check` were run locally for the
-  price change.  These are local evidence only.  They do not establish a live
-  payment, provider approval, production migration, or deployment.
+  TypeScript checking, Ruff, the full disposable-database backend suite, and
+  `git diff --check` were run locally.  GitHub CI independently passed the
+  dashboard build/e2e job, lint/no-DB job, and full suite/migration job.  These
+  are code/CI evidence only; they do not establish a live payment, provider
+  approval, production migration, or deployment.
 - **(L)** `.env.example` keeps `OUTREACH_ENABLED`, every delivery-channel flag,
   and the kill switch disabled by default.  This is a default, not proof of the
   flags in a deployed runtime.
@@ -69,11 +79,11 @@ enable a flag.
 
 | Gate | Exact artifact to record | Pass criterion | Current blocker |
 |---|---|---|---|
-| `branch_review` | Reviewed diff/PR, reviewer decision, test logs, secret/dependency scan, and hash of the preserved `dashboard/tsconfig.tsbuildinfo` | Two-person review accepts only intended files; all required CI/security checks are green; no user-owned build-info file is staged | Local commits are present, but no remote/PR or independent CI evidence is available; the user-owned build-info file remains unstaged |
-| `backup_restore` | `pg_dump -Fc` checksum, restore log into a newly created disposable database, schema/row comparison, and cleanup log | Restore completes with `pg_restore --exit-on-error`; differences are zero or explained; source remains untouched | No shared/production database was backed up or restored in this session |
-| `migration_dry_run` | Empty-database chain log for 003, plus revision-aware 009/010 dry-run log against a restored copy (with starting Alembic revision) | 003 succeeds on the empty proof database; 009/010 apply only when pending on the restored revision; recovery decision is documented; no shared DB is touched | Approved deployment window and target database are not supplied; migrations remain unapplied to shared/production DB |
-| `production_config` | Secret-manager references (not secret values), 32-byte encryption-key check, JWT/CORS review, PostgreSQL/Redis connectivity checks, and flag snapshot | Production refuses missing/placeholder JWT or encryption material; explicit CORS; least-privilege identities; all outreach/channel flags remain false | No production environment or secret-manager evidence was inspected |
-| `billing_provider` | Live Stripe Product/Price IDs, dashboard status, webhook endpoint ID, signed event IDs, and verified email-domain/provider records | Operator verifies live recurring THB 2,000 Price and webhook signing; tenant ownership is recorded; no generated/test Checkout URL is used as proof | Read-only Stripe probes found no active or inactive recurring THB 2,000 Price; three existing webhook endpoints were visible but none was proven to be this outreach endpoint. Resend `/domains` returned HTTP 400. No charge, Checkout Session, email send, webhook registration, or provider approval was established |
+| `branch_review` | Reviewed diff/PR, reviewer decision, test logs, secret/dependency scan, and hash of the preserved `dashboard/tsconfig.tsbuildinfo` | Two-person review accepts only intended files; all required CI/security checks are green; no user-owned build-info file is staged | PR #1 is open and GitHub CI run `34157318663` is green, but independent reviewer decision/two-person sign-off and protected-branch settings are not recorded; the user-owned build-info file remains unstaged |
+| `backup_restore` | `pg_dump -Fc` checksum, restore log into a newly created disposable database, schema/row comparison, and cleanup log | Restore completes with `pg_restore --exit-on-error`; differences are zero or explained; source remains untouched | Local disposable rehearsal passed: 65 tables, sentinel `1 -> 1`, revision `010_outreach_billing`, dump SHA-256 `00ab2990b9c93a7649c66b26b56dac8030ca0383ee34227562655354cf3a5a20`, and cleanup verified. No shared/production backup was authorized or run |
+| `migration_dry_run` | Empty-database chain log for 003, plus revision-aware 009/010 dry-run log against a restored copy (with starting Alembic revision) | 003 succeeds on the empty proof database; 009/010 apply only when pending on the restored revision; recovery decision is documented; no shared DB is touched | Local baseline/isolated migration proofs passed (including 003→010); local dev DB is at `008_user_accounts`. Approved deployment window and target database are not supplied; shared/production DB remains untouched |
+| `production_config` | Secret-manager references (not secret values), 32-byte encryption-key check, JWT/CORS review, PostgreSQL/Redis connectivity checks, and flag snapshot | Production refuses missing/placeholder JWT or encryption material; explicit CORS; least-privilege identities; all outreach/channel flags remain false | Local fail-closed startup refusal for missing production JWT was verified, but no production environment or secret-manager references were inspected; no flag was enabled |
+| `billing_provider` | Live Stripe Product/Price IDs, dashboard status, webhook endpoint ID, signed event IDs, and verified email-domain/provider records | Operator verifies live recurring THB 2,000 Price and webhook signing; tenant ownership is recorded; no generated/test Checkout URL is used as proof | Read-only Stripe account/catalog probes found no matching active or inactive recurring THB 2,000 Price in returned pages; three existing webhook endpoints were visible but none was proven to be this outreach endpoint. Resend `/domains` returned HTTP 400. No charge, Checkout Session, email send, webhook registration, or provider approval was established |
 | `paid_design_partner` | One tenant/member record, verified live subscription/payment event tied to that tenant, consent text/time/method, verified recipient address, draft/approve/resume IDs, provider acceptance/delivery/reply IDs, and pause/opt-out/follow-up cancellation logs | One paid tenant and consenting recipient receive only the manually approved email; reply pauses; opt-out suppresses; queued follow-up is cancelled; deal link outcome is recorded | Proof has not been executed; flags must stay false |
 | `evidence_capture` | Redacted evidence manifest, message/audit IDs, tenant ID, Stripe event/invoice ID, provider webhook IDs, and final suppression/paused state | IDs are cross-linked, timestamps are unambiguous, and secrets/recipient content are not copied into the manifest | No real event IDs exist in this session |
 | `staged_enablement` | Two-phase record: a time-boxed proof-window authorization for one tenant/email allow-list, then final operator sign-off, kill-switch drill, channel/tenant flag snapshot, and a release/tag record appended after final strict approval | Proof phase permits only the named design-partner email path with a kill-switch owner; final phase keeps other channels off and creates a release tag only after every strict gate passes | No proof-window authorization, final operator sign-off, or release tag is authorized yet |
