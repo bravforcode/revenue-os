@@ -52,15 +52,11 @@ async def test_engine():
 
     yield engine
 
-    # Drop all tables after tests. Pre-existing FK cycle between revenue_os_ai_drafts
-    # and revenue_os_approvals (unnamed constraints) makes metadata drop_all raise
-    # CircularDependencyError — the test DB is ephemeral, so swallow the failure and
-    # let tables persist (per-test deletes keep isolation; create_all is idempotent).
-    try:
-        async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.drop_all)
-    except Exception:
-        pass
+    # Drop all tables after tests.  The mutually-referencing approval/draft
+    # constraints are named ALTER constraints, so SQLAlchemy can order the
+    # teardown without swallowing a CircularDependencyError.
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
     await engine.dispose()
 
 

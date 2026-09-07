@@ -762,7 +762,18 @@ class Approval(Base):
 
     product_id: Mapped[Optional[UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("revenue_os_products.id", ondelete="SET NULL"))
     content_post_id: Mapped[Optional[UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("revenue_os_content_posts.id", ondelete="SET NULL"))
-    ai_draft_id: Mapped[Optional[UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("revenue_os_ai_drafts.id", ondelete="SET NULL"))
+    # Keep the mutually-referencing approval/draft FKs as named ALTER
+    # constraints so SQLAlchemy can create and drop the metadata without an
+    # unresolvable table-order cycle.  The names match the baseline migration.
+    ai_draft_id: Mapped[Optional[UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "revenue_os_ai_drafts.id",
+            ondelete="SET NULL",
+            name="fk_baseline_approvals_ai_draft_id",
+            use_alter=True,
+        ),
+    )
 
     title: Mapped[Optional[str]] = mapped_column(String(255))
     preview: Mapped[Optional[str]] = mapped_column(Text)
@@ -802,7 +813,15 @@ class AIDraft(Base):
     prompt_tokens: Mapped[Optional[int]] = mapped_column(Integer)
     completion_tokens: Mapped[Optional[int]] = mapped_column(Integer)
 
-    approval_id: Mapped[Optional[UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("revenue_os_approvals.id", ondelete="SET NULL"))
+    approval_id: Mapped[Optional[UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "revenue_os_approvals.id",
+            ondelete="SET NULL",
+            name="fk_baseline_ai_drafts_approval_id",
+            use_alter=True,
+        ),
+    )
     approval_status: Mapped[str] = mapped_column(String(50), default="pending_approval")
 
     generated_by_agent: Mapped[Optional[str]] = mapped_column(String(100))
