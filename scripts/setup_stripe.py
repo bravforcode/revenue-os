@@ -157,7 +157,8 @@ def register_webhook(stripe, public_base_url: str) -> str:
             description="Revenue OS SEA proof-to-profit (auto-registered by setup_stripe.py)",
         )
     except Exception as exc:
-        fail(f"failed to create webhook endpoint: {exc}") from exc
+        print(f"ERROR: failed to create webhook endpoint: {exc}", file=sys.stderr)
+        raise SystemExit(2) from exc
     print(f"webhook endpoint created in Stripe: {url} (id={getattr(ep, 'id', '?')})")
     secret = getattr(ep, "secret", None)
     if not secret and isinstance(ep, dict):
