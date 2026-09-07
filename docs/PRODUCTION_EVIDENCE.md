@@ -48,11 +48,11 @@ Every conclusion below is labelled as follows:
   the reference for changing an existing recurring Price:
   [change a subscription price](https://docs.stripe.com/billing/subscriptions/change-price).
 - **(L)** The candidate is committed on `feat/production-to-money` at
-  `67bd73ddabc0841131292c8fcfd37b74c3c8c575` (47 commits ahead of local
-  `master`) and pushed to
+  implementation revision `f2b1153b9abed186d3f34657aa3e6d49e682d450`
+  (50 commits ahead of local `master`) and pushed to
   [`bravforcode/revenue-os`](https://github.com/bravforcode/revenue-os).  PR
   [#1](https://github.com/bravforcode/revenue-os/pull/1) is open against
-  `master`; its current GitHub CI run `34157318663` passed dashboard,
+  `master`; PR CI run `34160038470` for this revision passed dashboard,
   lint/no-DB, full Postgres+Redis, and migration-proof jobs.  The PR is not a
   merge or production-approval record.
   The worktree still has only the user-owned dirty
@@ -67,6 +67,14 @@ Every conclusion below is labelled as follows:
   dashboard build/e2e job, lint/no-DB job, and full suite/migration job.  These
   are code/CI evidence only; they do not establish a live payment, provider
   approval, production migration, or deployment.
+- **(L)** The mutually-referencing approval/draft foreign keys now use named
+  `use_alter=True` constraints matching the baseline migration.  The isolated
+  outreach billing test subset passed `10` tests and metadata table sorting
+  passed with warnings treated as errors; no database outside the disposable
+  test database was changed.
+- **(L)** GitHub Actions now uses `actions/checkout@v5`,
+  `actions/setup-node@v5`, and `actions/setup-python@v6`; the CI run above
+  completed without the former Node.js 20 deprecation annotation.
 - **(L)** `.env.example` keeps `OUTREACH_ENABLED`, every delivery-channel flag,
   and the kill switch disabled by default.  This is a default, not proof of the
   flags in a deployed runtime.
@@ -79,10 +87,10 @@ enable a flag.
 
 | Gate | Exact artifact to record | Pass criterion | Current blocker |
 |---|---|---|---|
-| `branch_review` | Reviewed diff/PR, reviewer decision, test logs, secret/dependency scan, and hash of the preserved `dashboard/tsconfig.tsbuildinfo` | Two-person review accepts only intended files; all required CI/security checks are green; no user-owned build-info file is staged | PR #1 is open and GitHub CI run `34157318663` is green, but independent reviewer decision/two-person sign-off and protected-branch settings are not recorded; the user-owned build-info file remains unstaged |
+| `branch_review` | Reviewed diff/PR, reviewer decision, test logs, secret/dependency scan, and hash of the preserved `dashboard/tsconfig.tsbuildinfo` | Two-person review accepts only intended files; all required CI/security checks are green; no user-owned build-info file is staged | PR #1 is open and CI run `34160038470` is green, but independent reviewer decision/two-person sign-off and protected-branch settings are not recorded; GitHub API returns 403 because private-repository branch protection requires a paid plan; the user-owned build-info file remains unstaged |
 | `backup_restore` | `pg_dump -Fc` checksum, restore log into a newly created disposable database, schema/row comparison, and cleanup log | Restore completes with `pg_restore --exit-on-error`; differences are zero or explained; source remains untouched | Local disposable rehearsal passed: 65 tables, sentinel `1 -> 1`, revision `010_outreach_billing`, dump SHA-256 `00ab2990b9c93a7649c66b26b56dac8030ca0383ee34227562655354cf3a5a20`, and cleanup verified. No shared/production backup was authorized or run |
 | `migration_dry_run` | Empty-database chain log for 003, plus revision-aware 009/010 dry-run log against a restored copy (with starting Alembic revision) | 003 succeeds on the empty proof database; 009/010 apply only when pending on the restored revision; recovery decision is documented; no shared DB is touched | Local baseline/isolated migration proofs passed (including 003→010); local dev DB is at `008_user_accounts`. Approved deployment window and target database are not supplied; shared/production DB remains untouched |
-| `production_config` | Secret-manager references (not secret values), 32-byte encryption-key check, JWT/CORS review, PostgreSQL/Redis connectivity checks, and flag snapshot | Production refuses missing/placeholder JWT or encryption material; explicit CORS; least-privilege identities; all outreach/channel flags remain false | Local fail-closed startup refusal for missing production JWT was verified, but no production environment or secret-manager references were inspected; no flag was enabled |
+| `production_config` | Secret-manager references (not secret values), 32-byte encryption-key check, JWT/CORS review, PostgreSQL/Redis connectivity checks, and flag snapshot | Production refuses missing/placeholder JWT or encryption material; explicit CORS; least-privilege identities; all outreach/channel flags remain false | Local `.env` has a 32-byte base64-decoded encryption key but points PostgreSQL/Redis at `localhost` and lacks `JWT_SECRET`, `CORS_ORIGINS`, live outreach Price/checkout settings; no secret-manager references or production runtime were inspected and no flag was enabled |
 | `billing_provider` | Live Stripe Product/Price IDs, dashboard status, webhook endpoint ID, signed event IDs, and verified email-domain/provider records | Operator verifies live recurring THB 2,000 Price and webhook signing; tenant ownership is recorded; no generated/test Checkout URL is used as proof | Read-only Stripe account/catalog probes found no matching active or inactive recurring THB 2,000 Price in returned pages; three existing webhook endpoints were visible but none was proven to be this outreach endpoint. Resend `/domains` returned HTTP 400. No charge, Checkout Session, email send, webhook registration, or provider approval was established |
 | `paid_design_partner` | One tenant/member record, verified live subscription/payment event tied to that tenant, consent text/time/method, verified recipient address, draft/approve/resume IDs, provider acceptance/delivery/reply IDs, and pause/opt-out/follow-up cancellation logs | One paid tenant and consenting recipient receive only the manually approved email; reply pauses; opt-out suppresses; queued follow-up is cancelled; deal link outcome is recorded | Proof has not been executed; flags must stay false |
 | `evidence_capture` | Redacted evidence manifest, message/audit IDs, tenant ID, Stripe event/invoice ID, provider webhook IDs, and final suppression/paused state | IDs are cross-linked, timestamps are unambiguous, and secrets/recipient content are not copied into the manifest | No real event IDs exist in this session |
