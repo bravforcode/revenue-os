@@ -178,9 +178,13 @@ def register_webhook(stripe, public_base_url: str) -> str:
 
 def verify_key_with_stripe_api(stripe) -> None:
     bal = stripe.Balance.retrieve()
-    avail = bal.get("available", [])
+    # SDK v15 returns Stripe objects, not dicts. Use .to_dict() for safe
+    # item access; for display we can also use attribute access.
+    bal_d = bal.to_dict() if hasattr(bal, "to_dict") else bal
+    avail = bal_d.get("available", []) if isinstance(bal_d, dict) else getattr(bal, "available", [])
     summary = ", ".join(
-        f"{b.get('amount', 0) / 100:.2f} {b.get('currency', '').upper()}"
+        f"{(b.get('amount', 0) if isinstance(b, dict) else getattr(b, 'amount', 0)) / 100:.2f} "
+        f"{(b.get('currency', '') if isinstance(b, dict) else getattr(b, 'currency', '')).upper()}"
         for b in avail
     ) or "(empty balance — normal for a new account)"
     print(f"Stripe API OK with your key. Available balance: {summary}")
