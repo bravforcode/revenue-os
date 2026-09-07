@@ -125,26 +125,46 @@ def stripe_client(secret_key: str):
 
 
 def register_webhook(stripe, public_base_url: str) -> str:
-    """Create the SEA webhook endpoint in Stripe; return its secret."""
+    """Create the SEA webhook endpoint in Stripe; return its secret.
+
+    Looks for an existing endpoint with the same URL and reuses it (Stripe
+    will not show the signing secret of an existing endpoint, so the
+    caller must pass --webhook-secret in that case).
+    """
     base = public_base_url.rstrip("/")
     if not base.startswith("https://"):
         fail("--public-base-url must be https:// (Stripe requirement)")
     url = base + SEA_WEBHOOK_PATH
-    existing = stripe.WebhookEndpoint.list(limit=100)
-    for ep in existing.auto_paging_iter():
-        if ep.get("url") == url and ep.get("status") == "enabled":
+    # Stripe SDK v15 returns a paged iterable of dicts from list(); the
+    # .data attribute is the inner list.
+    try:
+        page = stripe.WebhookEndpoint.list(limit=100)
+        existing = list(getattr(page, "data", page) or [])
+    except Exception as exc:
+        fail(f"failed to list existing webhooks: {exc}") from exc
+    for ep in existing:
+        ep_url = getattr(ep, "url", None) or (ep.get("url") if isinstance(ep, dict) else None)
+        if ep_url == url:
             print(f"webhook endpoint already exists in Stripe: {url}")
-            print("NOTE: Stripe never re-shows an existing secret — pass it "
-                  "explicitly via --webhook-secret, or delete the endpoint "
-                  "in the Dashboard first.")
+            print("NOTE: Stripe never re-shows an existing signing secret. "
+                  "Pass it explicitly via --webhook-secret, or delete the "
+                  "endpoint in the Dashboard first.")
             fail("cannot recover existing webhook secret automatically")
-    ep = stripe.WebhookEndpoint.create(
-        url=url,
-        enabled_events=["checkout.session.completed"],
-        description="Revenue OS SEA proof-to-profit (auto-registered by setup_stripe.py)",
-    )
-    print(f"webhook endpoint created in Stripe: {url} (id={ep.get('id')})")
-    return ep["secret"]
+    try:
+        ep = stripe.WebhookEndpoint.create(
+            url=url,
+            enabled_events=["checkout.session.completed"],
+            description="Revenue OS SEA proof-to-profit (auto-registered by setup_stripe.py)",
+        )
+    except Exception as exc:
+        fail(f"failed to create webhook endpoint: {exc}") from exc
+    print(f"webhook endpoint created in Stripe: {url} (id={getattr(ep, 'id', '?')})")
+    secret = getattr(ep, "secret", None)
+    if not secret and isinstance(ep, dict):
+        secret = ep.get("secret")
+    if not secret:
+        fail(f"webhook created but Stripe returned no signing secret: {ep!r}")
+    return secret
 
 
 def verify_key_with_stripe_api(stripe) -> None:
