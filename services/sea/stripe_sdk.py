@@ -71,7 +71,6 @@ def get_stripe_client(secret_key: str) -> Any:
 def create_checkout_session(
     *, amount_total: int, currency: str, success_url: str, cancel_url: str,
     metadata: dict[str, str] | None = None,
-    api_version: str = "2025-01",
 ) -> dict:
     """Create a Stripe Checkout Session for a SEA diagnostic.
 
@@ -80,10 +79,14 @@ def create_checkout_session(
     key for the downstream webhook (the webhook handler uses
     `metadata.tenant_id` + `metadata.channel` to route the
     payment to the right tenant).
+
+    Note: do NOT pass `api_version` as a kwarg to
+    `stripe.checkout.Session.create()` — the SDK no longer accepts
+    it as a per-call override (Stripe removed the kwarg in API
+    version pinning; set it on the account / dashboard instead).
     """
     stripe = get_stripe_client(os.getenv("STRIPE_SECRET_KEY", ""))
     return stripe.checkout.Session.create(
-        api_version=api_version,
         mode="payment",
         line_items=[{
             "price_data": {
