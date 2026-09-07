@@ -138,13 +138,20 @@ def register_webhook(stripe, public_base_url: str) -> str:
     # Stripe SDK v15 returns a paged iterable of dicts from list(); the
     # .data attribute is the inner list.
     try:
+        # SDK v15: list() returns a SearchResultV2-like object; the inner
+        # list lives in .data. Iterate via .data (an explicit list) to
+        # avoid the auto-pager's dict-like __getattr__ that raises KeyError
+        # on .get(...).
         page = stripe.WebhookEndpoint.list(limit=100)
-        existing = list(getattr(page, "data", page) or [])
+        existing = list(getattr(page, "data", []) or [])
     except Exception as exc:
         print(f"ERROR: failed to list existing webhooks: {exc}", file=sys.stderr)
         raise SystemExit(2) from exc
     for ep in existing:
-        ep_url = getattr(ep, "url", None) or (ep.get("url") if isinstance(ep, dict) else None)
+        # ep is a dict in SDK v15; never an object with .get().
+        if not isinstance(ep, dict):
+            continue
+        ep_url = ep.get("url")
         if ep_url == url:
             print(f"webhook endpoint already exists in Stripe: {url}")
             print("NOTE: Stripe never re-shows an existing signing secret. "
