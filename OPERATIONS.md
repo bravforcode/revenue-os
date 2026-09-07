@@ -551,9 +551,29 @@ Full ICP + pricing + sequence: `.agents/product-marketing-context.md`.
 
 ### Day 8 — first paying pilot
 
-1. Convert 5 design partners to `pilot` (฿29k/mo) via Stripe live (the same env-var flip we already validated).
-2. Monitor `PaymentQuotaTracker.channels_used`; expect each pilot to lock 1 channel per quarter (matches 1-channel-per-quarter policy).
-3. Slack/email dunning for any `payment_intent.payment_failed` (Task 5: `EmailService.queue_onboarding_sequence`).
+1. **Live money-in is wired end-to-end.** `POST /api/sea/payments/checkout`
+   creates a REAL Stripe Checkout Session (amounts from pricing.TIERS
+   server-side; the request has no amount field). After the buyer pays,
+   Stripe POSTs `checkout.session.completed` to
+   `/api/sea/payments/stripe-webhook`, which verifies the HMAC signature,
+   checks the 1-channel-per-quarter quota, and enqueues the diagnostic.
+2. To go live: set `STRIPE_SECRET_KEY` (sk_live_*) + `STRIPE_WEBHOOK_SECRET`
+   (whsec_* from the Dashboard webhook endpoint pointed at
+   `https://<api>/api/sea/payments/stripe-webhook`). Without a real key
+   /checkout answers 503 (never a fake URL); placeholder webhook secrets
+   skip verification (dev only).
+3. **Users persist.** Accounts live in `revenue_os_users` (migration 008)
+   + an in-memory read-through cache. First boot: set SEED_ADMIN_EMAIL +
+   SEED_ADMIN_PASSWORD to create the admin (idempotent; survives restarts).
+4. **Auto-approve (no clicks needed).** Set `AUTO_APPROVE_AGENTS=*` (or
+   narrow to trusted agents/types) and matching dashboard approvals flip
+   to APPROVED at creation with `ceo_notes` + an `approval.auto_approved`
+   audit row. The SEA money-moving 2-person rule is NOT covered — always
+   human. Live policy visible at `GET /api/approvals/policy` and as a
+   banner on the dashboard Approvals page.
+5. Convert 5 design partners to `pilot` (฿29k/mo) via Stripe live.
+6. Monitor `PaymentQuotaTracker.channels_used`; expect each pilot to lock 1 channel per quarter (matches 1-channel-per-quarter policy).
+7. Slack/email dunning for any `payment_intent.payment_failed` (Task 5: `EmailService.queue_onboarding_sequence`).
 
 ### Day 14 — first 3 case studies
 
