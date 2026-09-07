@@ -159,6 +159,50 @@ export const approvals = {
     }),
 };
 
+// ─── Pricing ───────────────────────────────────────
+export interface Tier {
+  tier: string;
+  monthly_thb: string;
+  annual_thb: string;
+  annual_discount_pct: string;
+  description: string;
+}
+
+// Public endpoint — used by /pricing and /buy (no auth required).
+export const pricing = {
+  tiers: () =>
+    request<{ tiers: Tier[] }>("/api/sea/reports/tiers"),
+};
+
+// Money-in: creates a REAL Stripe Checkout Session via the backend.
+// Amounts come from pricing.TIERS server-side (request has no amount
+// field); the backend returns the Stripe-hosted checkout URL that
+// the buyer is redirected to. tenant_id + channel become metadata
+// for the webhook handler downstream.
+export interface CheckoutBody {
+  tier: "diagnostic" | "pilot" | "retainer";
+  tenant_id: string;
+  channel: string;
+  success_url: string;
+  cancel_url: string;
+  billing_cycle?: "monthly" | "annual";
+}
+export interface CheckoutCreated {
+  url: string;
+  session_id: string;
+  tier: string;
+  billing_cycle: string;
+  amount_minor: number;
+  currency: string;
+}
+export const checkout = {
+  create: (body: CheckoutBody) =>
+    request<CheckoutCreated>("/api/sea/payments/checkout", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+};
+
 // ─── Analytics ────────────────────────────────────────
 // Backend route GET /api/analytics/revenue (added for this page;
 // last-30d window by default). /metrics and /revenue/daily need

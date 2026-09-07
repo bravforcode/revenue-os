@@ -40,10 +40,35 @@ async def stripe_webhook(
     # Read raw body
     payload = await request.body()
 
-    # Verify signature (simplified - would use Stripe SDK in production)
-    if stripe_signature:
-        # Actual signature verification would use stripe.Webhook.construct_event()
-        pass
+    # Verify signature. With a real STRIPE_WEBHOOK_SECRET (any
+    # whsec_* that is NOT the placeholder), use the SDK. Placeholders
+    # (empty / whsec_xxx) skip verification (dev only); the SEA
+    # money-in webhook in api/sea/payments.py enforces this strictly.
+    if webhook_secret and not webhook_secret.strip().lower().startswith("whsec_xxx"):
+        try:
+            from services.sea.stripe_sdk import construct_webhook_event
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"stripe SDK not available: {exc}",
+            ) from exc
+        try:
+            construct_webhook_event(
+                payload=payload,
+                signature_header=stripe_signature or "",
+                webhook_secret=webhook_secret,
+            )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Stripe signature verification failed: {exc}",
+            ) from exc
+    elif not stripe_signature:
+        # No signature AND placeholder secret — reject in prod-like env.
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Missing Stripe-Signature header",
+        )
 
     # Parse event
     try:

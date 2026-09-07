@@ -5,22 +5,22 @@ import { usePathname } from "next/navigation";
 import { useAuth } from "@/lib/authContext";
 
 const nav = [
-  { href: "/", label: "Dashboard", icon: "📊" },
-  { href: "/orders", label: "Orders", icon: "📦" },
-  { href: "/customers", label: "Customers", icon: "👥" },
-  { href: "/products", label: "Products", icon: "🏷️" },
-  { href: "/campaigns", label: "Campaigns", icon: "📢" },
-  { href: "/approvals", label: "Approvals", icon: "✅" },
-  { href: "/subscriptions", label: "Subscriptions", icon: "🔄" },
-  { href: "/analytics", label: "Analytics", icon: "📈" },
+  { href: "/dashboard", label: "Dashboard", icon: "📊" },
+  { href: "/dashboard/orders", label: "Orders", icon: "📦" },
+  { href: "/dashboard/customers", label: "Customers", icon: "👥" },
+  { href: "/dashboard/products", label: "Products", icon: "🏷️" },
+  { href: "/dashboard/campaigns", label: "Campaigns", icon: "📢" },
+  { href: "/dashboard/approvals", label: "Approvals", icon: "✅" },
+  { href: "/dashboard/subscriptions", label: "Subscriptions", icon: "🔄" },
+  { href: "/dashboard/analytics", label: "Analytics", icon: "📈" },
   { divider: true, label: "Finance" },
-  { href: "/payouts", label: "Payouts", icon: "💰" },
-  { href: "/dead-letters", label: "Dead Letters", icon: "📮" },
+  { href: "/dashboard/payouts", label: "Payouts", icon: "💰" },
+  { href: "/dashboard/dead-letters", label: "Dead Letters", icon: "📮" },
   { divider: true, label: "System" },
-  { href: "/webhooks", label: "Webhooks", icon: "🔗" },
-  { href: "/audit", label: "Audit Log", icon: "📋" },
-  { href: "/health", label: "Health", icon: "🏥" },
-  { href: "/settings", label: "Settings", icon: "⚙️" },
+  { href: "/dashboard/webhooks", label: "Webhooks", icon: "🔗" },
+  { href: "/dashboard/audit", label: "Audit Log", icon: "📋" },
+  { href: "/dashboard/health", label: "Health", icon: "🏥" },
+  { href: "/dashboard/settings", label: "Settings", icon: "⚙️" },
 ];
 
 export function Sidebar() {

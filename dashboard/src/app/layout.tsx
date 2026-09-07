@@ -1,11 +1,15 @@
-import type { Metadata } from "next";
+/**
+ * Root layout — applies to every page in the Next.js app (including
+ * the (dashboard) route group's children, which OVERRIDE the body
+ * and main with their own authed chrome). Top-level <html>/<body>
+ * must be here; the inner layouts just replace {children}.
+ */
 import "./globals.css";
-import { Sidebar } from "@/components/Sidebar";
-import { AuthProvider } from "@/lib/authContext";
+import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Revenue OS — Admin Dashboard",
-  description: "Multi-channel commerce operations platform",
+  title: "Revenue OS",
+  description: "SEA proof-to-profit for Shopify / TikTok Shop / Lazada / Shopee.",
 };
 
 export default function RootLayout({
@@ -15,15 +19,8 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en">
-      <body className="bg-gray-50 text-gray-900 antialiased">
-        <AuthProvider>
-          <div className="flex h-screen">
-            <Sidebar />
-            <main className="flex-1 overflow-y-auto p-6">
-              {children}
-            </main>
-          </div>
-        </AuthProvider>
+      <body className="min-h-screen bg-slate-50 text-slate-900 antialiased">
+        {children}
       </body>
     </html>
   );
