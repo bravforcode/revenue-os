@@ -24,24 +24,19 @@ Columns added to revenue_os_audit_logs:
   prev_hash    VARCHAR(64) NOT NULL DEFAULT ''   — SHA-256 hex of previous event
   event_hash   VARCHAR(64) NOT NULL DEFAULT ''   — SHA-256 hex of this event
 """
-from typing import Sequence, Union
+from collections.abc import Sequence
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 
 from alembic import op
-import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import UUID, JSONB, NUMERIC
-
 
 # revision identifiers, used by Alembic.
 revision: str = '004_sea_phase0'
-# Standalone snapshot: revisions 001-003 only ever existed in the monorepo
-# origin (graxia/). This file is the base of the chain here, so the
-# down_revision is None. (Was '003_add_oauth2_tables', which broke
-# `alembic upgrade head` / ScriptDirectory.get_heads() with
-# KeyError: '003_add_oauth2_tables' — and therefore the /ready gate's
-# alembic check — everywhere outside the monorepo.)
-down_revision: Union[str, None] = None
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+# The standalone frozen baseline restores the core tables needed below.
+down_revision: str | None = '003_add_oauth2_tables'
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:

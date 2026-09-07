@@ -206,7 +206,7 @@ async def _notify_vat_warning(db: AsyncSession, tenant_id: str, ytd_cents: int, 
     """
     import structlog
 
-    from services import auth_service
+    from . import auth_service
 
     logger = structlog.get_logger()
     owner_email = auth_service.get_tenant_owner_email(tenant_id)

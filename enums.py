@@ -42,6 +42,7 @@ class ProductType(StrEnum):
 
 class LeadStatus(StrEnum):
     NEW = "new"
+    NURTURE = "nurture"
     CONTACTED = "contacted"
     RESPONDED = "responded"
     QUALIFIED = "qualified"

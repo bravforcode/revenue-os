@@ -544,6 +544,19 @@ class TestMultiWorkerPubSub:
 class TestOAuth2RealDB:
     """Verify OAuth2 client registration persists to PostgreSQL."""
 
+    @staticmethod
+    def _database_scalar(statement, parameters):
+        from sqlalchemy import create_engine, text
+        from sqlalchemy.engine import make_url
+
+        url = make_url(os.environ["DATABASE_URL"]).set(drivername="postgresql+psycopg2")
+        engine = create_engine(url)
+        try:
+            with engine.connect() as connection:
+                return connection.scalar(text(statement), parameters)
+        finally:
+            engine.dispose()
+
     def setup_method(self):
         """Reset DB session pool between tests to avoid stale event loop connections."""
         import asyncio
@@ -567,7 +580,6 @@ class TestOAuth2RealDB:
 
     def test_register_client_persists_to_db(self):
         """POST /api/oauth/clients should create a record in PostgreSQL."""
-        import subprocess
         from fastapi.testclient import TestClient
         from graxia.packages.revenue_os.services.auth_service import _users_db, create_token_pair
 
@@ -589,17 +601,14 @@ class TestOAuth2RealDB:
         assert resp.status_code == 200
         client_id = resp.json()["client_id"]
 
-        # Verify in PostgreSQL via psql
-        result = subprocess.run(
-            ["docker", "compose", "exec", "-T", "postgres", "psql", "-U", "graxia", "-d", "graxia_dev",
-             "-c", f"SELECT client_id FROM revenue_os_oauth_clients WHERE client_id = '{client_id}'"],
-            capture_output=True, text=True, cwd="C:/revenue_os"
-        )
-        assert client_id in result.stdout, f"Client {client_id} not in DB"
+        assert self._database_scalar(
+            "SELECT client_id FROM revenue_os_oauth_clients WHERE client_id = :client_id",
+            {"client_id": client_id},
+        ) == client_id
 
     def test_revoke_token_persists_to_db(self):
         """POST /api/oauth/revoke should persist to PostgreSQL."""
-        import subprocess
+        import jwt
         from fastapi.testclient import TestClient
         from graxia.packages.revenue_os.services.auth_service import (
             _users_db, create_token_pair, create_access_token,
@@ -618,15 +627,11 @@ class TestOAuth2RealDB:
         )
         assert resp.status_code == 200
 
-        # Verify count increased
-        result = subprocess.run(
-            ["docker", "compose", "exec", "-T", "postgres", "psql", "-U", "graxia", "-d", "graxia_dev",
-             "-c", "SELECT COUNT(*) FROM revenue_os_oauth_token_revocations"],
-            capture_output=True, text=True, cwd="C:/revenue_os"
-        )
-        count_line = [l for l in result.stdout.strip().split("\n") if l.strip().isdigit()]
-        assert count_line, f"Could not parse count from: {result.stdout}"
-        assert int(count_line[0].strip()) >= 1
+        jti = jwt.decode(token_to_revoke, options={"verify_signature": False})["jti"]
+        assert self._database_scalar(
+            "SELECT jti FROM revenue_os_oauth_token_revocations WHERE jti = :jti",
+            {"jti": jti},
+        ) == jti
 
 
 # ═══════════════════════════════════════════════════════════════════════════

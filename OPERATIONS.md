@@ -652,6 +652,16 @@ If the chain is broken, you have a few options:
 
 ---
 
+## Revenue OS v2 merchant outreach
+
+Use [the outreach runbook](docs/OUTREACH_RUNBOOK.md) for activation, tenant
+membership, provider callbacks, permissioned beta proof, emergency stop,
+retention, key rotation and non-destructive rollback. See
+[architecture](docs/AUTO_POST.md) and [data model](docs/DATA_MODEL.md).
+
+All outreach flags remain disabled by default. The v2 beta release tag is gated
+on real paid design-partner evidence; passing contract tests is not live proof.
+
 ## Tags
 
 | Tag | When to cut |

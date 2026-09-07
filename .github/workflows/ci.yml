@@ -1,6 +1,6 @@
 name: CI
 
-# Two jobs:
+# Backend and dashboard verification:
 #   1. no-db-tests      — runs the no-DB subset on every push (~30s, fast feedback)
 #   2. full-test-suite  — spins up Postgres+Redis services and runs the FULL
 #                         suite (357 tests). Heavier; runs on PR + main only.
@@ -20,6 +20,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  dashboard:
+    name: Dashboard types, components, build and browser workflow
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: dashboard-browser-evidence
+          path: dashboard/test-results/
+
   no-db-tests:
     name: Lint + No-DB Test Subset
     runs-on: ubuntu-latest
@@ -35,14 +61,10 @@ jobs:
           cache: "pip"
 
       - name: Install dependencies
-        # The no-DB subset only needs pytest, pytest-asyncio, structlog, and ruff.
-        # `pip install -e .` is intentionally avoided: the standalone graxia/ shim
-        # resolves metadata via `graxia.packages.revenue_os` aliases and is not
-        # needed for the selected tests below. If the no-DB subset ever starts
-        # importing modules that require the shim, switch to `pip install -e .`.
+        # Shared conftest imports application ORM/auth modules even for pure tests.
         run: |
           python -m pip install --upgrade pip
-          pip install pytest pytest-asyncio structlog ruff
+          pip install -e ".[dev]" ruff
 
       # Lint scope rationale:
       #   - `tests/conftest.py` has pre-existing E402/F401/UP035/I001 violations
@@ -156,11 +178,10 @@ jobs:
           done
 
       - name: Run full test suite
-        # Full suite = 357 tests per AGENTS.md. Uses asyncpg driver via
-        # DATABASE_URL above. The conftest.py creates the schema from
-        # Base.metadata.create_all; no alembic migration is run.
-        # Known-flaky under load: test_process_outbox_publishes_events
-        # (redis stream timing). If it fails, re-run the job; the
-        # matrix is single-shard so flakes are rare.
+        # The isolated runner creates and migrates a generated DB before pytest.
+        # Migration regression fixtures use their own generated databases.
         run: |
-          python -m pytest tests/ -q --tb=short
+          python scripts/test_isolated.py tests/ -q --tb=short
+
+      - name: Prove empty and existing migration paths
+        run: python -m pytest tests/test_migration_baseline.py tests/test_outreach_models.py -q

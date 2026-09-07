@@ -20,6 +20,10 @@ from graxia.packages.revenue_os.api.apikeys import router as apikeys_router  # n
 from graxia.packages.revenue_os.api.approvals import router as approvals_router  # noqa: E402
 from graxia.packages.revenue_os.api.audit_log import router as audit_router  # noqa: E402
 from graxia.packages.revenue_os.api.auth import router as auth_router  # noqa: E402
+from graxia.packages.revenue_os.api.auto_post.billing import (
+    router as outreach_billing_router,  # noqa: E402
+)
+from graxia.packages.revenue_os.api.auto_post.router import router as outreach_router  # noqa: E402
 from graxia.packages.revenue_os.api.campaigns import router as campaigns_router  # noqa: E402
 from graxia.packages.revenue_os.api.customers import router as customers_router  # noqa: E402
 from graxia.packages.revenue_os.api.dashboard import router as dashboard_router  # noqa: E402
@@ -127,6 +131,8 @@ def create_app() -> FastAPI:
     app.include_router(campaigns_router, tags=["campaigns"])
     app.include_router(subscriptions_router, tags=["subscriptions"])
     app.include_router(suppliers_router, tags=["suppliers"])
+    app.include_router(outreach_router)
+    app.include_router(outreach_billing_router)
 
     # ── Analytics & Dashboard ──────────────────────────────────────────────
     app.include_router(analytics_router, prefix="/api/analytics", tags=["analytics"])

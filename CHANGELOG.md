@@ -9,6 +9,18 @@ adapted for a phases-as-features project.
 
 ---
 
+## [Unreleased] — v2.0 paid merchant beta
+
+- Tenant-owned leads, consent records, encrypted connections/messages, manual
+  approvals, durable delivery ledger and reply/opt-out handling.
+- Eight publishing and six messaging adapter contracts, all default disabled.
+- THB 2,000 monthly outreach subscription with verified Stripe lifecycle events.
+- Leads, outreach, pipeline and integrations dashboard workspaces.
+- Frozen migration baseline, additive outreach/billing migrations, isolated
+  database verification and dashboard component/browser CI coverage.
+- Live provider activation, paid design-partner proof and release tag remain
+  explicit operational gates; this entry does not assert production readiness.
+
 ## [Released] — v1.2.0 (2026-09-06)
 
 Production release. Promotes `v1.2.0-production-to-money` to the

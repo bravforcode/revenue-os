@@ -15,9 +15,9 @@ export default function DashboardLayout({
 }) {
   return (
     <AuthProvider>
-      <div className="flex h-screen">
+      <div className="flex h-screen max-sm:h-auto max-sm:flex-col">
         <Sidebar />
-        <main className="flex-1 overflow-y-auto p-6">{children}</main>
+        <main className="min-w-0 flex-1 overflow-y-auto p-6 max-sm:p-4">{children}</main>
       </div>
     </AuthProvider>
   );

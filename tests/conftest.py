@@ -22,6 +22,13 @@ import os
 # Test database URL (use separate test database)
 def _get_test_database_url():
     """Get test database URL from env or construct from default."""
+    explicit = os.getenv("TEST_DATABASE_URL")
+    if explicit:
+        from sqlalchemy.engine import make_url
+        name = make_url(explicit).database or ""
+        if name != "revenue_os_test" and not name.startswith("revenue_os_suite_test_"):
+            raise RuntimeError("TEST_DATABASE_URL must name a dedicated Revenue OS test database")
+        return explicit
     url = os.getenv("DATABASE_URL")
     if url:
         return url.rsplit("/", 1)[0] + "/revenue_os_test"

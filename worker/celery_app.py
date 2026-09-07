@@ -68,6 +68,7 @@ def create_revenue_os_celery_app(settings) -> Celery:
             "revenue_os.worker.tasks.daily_revenue_ops",
             "revenue_os.worker.tasks.weekly_review",
             "revenue_os.worker.tasks.send_pending_emails",
+            "revenue_os.worker.tasks.outreach_tick",
             "revenue_os.worker.tasks.campaign_engine",
             "revenue_os.worker.tasks.process_outbox",
             "revenue_os.worker.tasks.agent_consumers",
@@ -109,6 +110,11 @@ def create_revenue_os_celery_app(settings) -> Celery:
 
         # Beat Schedule (24/7 Automation)
         "beat_schedule": {
+            "outreach-tick": {
+                "task": "revenue_os.worker.tasks.outreach_tick",
+                "schedule": crontab(minute="*"),
+                "options": {"queue": "email"},
+            },
             # Hourly monitoring - checks system health
             "hourly-monitor": {
                 "task": "revenue_os.worker.tasks.hourly_monitor",

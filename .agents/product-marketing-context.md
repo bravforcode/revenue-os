@@ -18,6 +18,16 @@
 | Bigger platforms (Shopline, EasyStore) | ฿10–20k/mo | Better store | Same diagnostic problem; just a prettier stack |
 | **Graxia (this)** | **฿4.9k diagnostic → ฿29k pilot → ฿59k retainer** | **48h proof-to-profit report + decision (go/pause/gather/blocked) + 2-person approval for any write** | **Still requires honest data; we surface unknowns, never make up numbers** |
 
+## v2 merchant execution add-on (unreleased beta)
+
+Active Outreach adds permissioned prospect management, reviewed messages,
+reply-driven follow-up controls and merchant deal tracking to the existing
+decision layer. Price: THB 2,000/month, separate recurring subscription.
+Merchant payment links remain merchant-owned; this is not payment processing
+on their behalf. Provider access and a real paid design-partner proof are launch
+gates. Do not claim automated customer acquisition, ROI, or live channel approval
+from adapter tests.
+
 ## Value
 
 - **Primary**: in 48h, the seller gets a paper-trail decision ("go / pause / gather_data / blocked") with a 2-person-approved write path for any catalog/price/campaign change. They either find ฿X to keep or save ฿X they were about to lose.

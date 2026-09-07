@@ -18,6 +18,7 @@ import os
 import sys
 
 import pytest
+from .test_migration_baseline import migration_database, upgrade  # noqa: F401
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
@@ -75,16 +76,14 @@ def test_phase4_4_new_audit_events():
         assert e in ALL_EVENTS
 
 
-def test_phase4_db_schema_has_2_new_tables():
+def test_phase4_db_schema_has_2_new_tables(migration_database):
     """revenue_os_write_approvals + revenue_os_write_requests must exist
     in the DB (alembic 005_sea_phase4 applied)."""
     import asyncio
     from sqlalchemy import text
     from sqlalchemy.ext.asyncio import create_async_engine
-    url = os.getenv(
-        "DATABASE_URL",
-        "postgresql+asyncpg://graxia:graxia@localhost:5432/graxia_dev",
-    )
+    url, _ = migration_database
+    upgrade(url, "head")
 
     async def check():
         eng = create_async_engine(url)
@@ -117,6 +116,7 @@ def test_phase4_db_schema_has_2_new_tables():
                         "006_sea_phase6_leg_state",
                         "007_sea_tenant_memberships",
                         "008_user_accounts",
+                        "009_auto_post", "010_outreach_billing",
                     ), (
                         f"alembic head is {version}"
                     )

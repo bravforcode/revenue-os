@@ -40,47 +40,29 @@ async def stripe_webhook(
     # Read raw body
     payload = await request.body()
 
-    # Verify signature. With a real STRIPE_WEBHOOK_SECRET (any
-    # whsec_* that is NOT the placeholder), use the SDK. Placeholders
-    # (empty / whsec_xxx) skip verification (dev only); the SEA
-    # money-in webhook in api/sea/payments.py enforces this strictly.
-    if webhook_secret and not webhook_secret.strip().lower().startswith("whsec_xxx"):
-        try:
-            from services.sea.stripe_sdk import construct_webhook_event
-        except Exception as exc:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"stripe SDK not available: {exc}",
-            ) from exc
-        try:
-            construct_webhook_event(
-                payload=payload,
-                signature_header=stripe_signature or "",
-                webhook_secret=webhook_secret,
-            )
-        except Exception as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Stripe signature verification failed: {exc}",
-            ) from exc
-    elif not stripe_signature:
-        # No signature AND placeholder secret — reject in prod-like env.
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Missing Stripe-Signature header",
-        )
+    from ..services.auto_post.stripe_gateway import verify_event
 
-    # Parse event
     try:
-        import json
-        event = json.loads(payload)
-    except json.JSONDecodeError:
+        event = verify_event(payload, stripe_signature or "", webhook_secret)
+    except ValueError:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid JSON payload",
+            detail="Stripe signature verification failed",
         ) from None
 
     event_type = event.get("type")
+
+    # A configured outreach product uses the same authenticated ingress. Current
+    # subscription metadata separates merchant billing from existing order flows.
+    if os.getenv("OUTREACH_STRIPE_PRICE_ID") and (
+        str(event_type).startswith(("customer.subscription.", "invoice."))
+        or event_type in {"checkout.session.completed", "checkout.session.expired"}
+    ):
+        from .auto_post.billing import process_verified_event
+
+        outcome = await process_verified_event(event, db)
+        if outcome != "ignored":
+            return {"status": outcome, "event_type": event_type}
 
     # Process based on event type
     if event_type == "checkout.session.completed":
