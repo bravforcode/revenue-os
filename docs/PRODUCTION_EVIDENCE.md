@@ -78,6 +78,12 @@ Every conclusion below is labelled as follows:
 - **(L)** `.env.example` keeps `OUTREACH_ENABLED`, every delivery-channel flag,
   and the kill switch disabled by default.  This is a default, not proof of the
   flags in a deployed runtime.
+- **(L)** No complete secret value was committed, sent to a provider, or added
+  to GitHub/Vercel/Supabase.  A local diagnostic nevertheless emitted short
+  prefix fragments for a few values before the output was stopped; treat the
+  live Stripe API/webhook material as requiring rotation, and treat the
+  encryption key as requiring a versioned cutover plan before rotation.  This
+  is a security boundary, not provider-activation evidence.
 
 ## Release evidence matrix
 
