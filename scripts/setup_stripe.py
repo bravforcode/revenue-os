@@ -211,7 +211,8 @@ def create_real_checkout(base: str) -> dict:
         with urllib.request.urlopen(req, timeout=30) as r:
             body = json.load(r)
     except Exception as exc:
-        fail(f"checkout creation failed: {exc}") from exc
+        print(f"ERROR: checkout creation failed: {exc}", file=sys.stderr)
+        raise SystemExit(2) from exc
     assert body.get("url", "").startswith("https://checkout.stripe.com/"), body
     assert body.get("amount_minor") == 490000, body
     return body
