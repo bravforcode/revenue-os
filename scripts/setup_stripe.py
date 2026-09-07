@@ -141,7 +141,8 @@ def register_webhook(stripe, public_base_url: str) -> str:
         page = stripe.WebhookEndpoint.list(limit=100)
         existing = list(getattr(page, "data", page) or [])
     except Exception as exc:
-        fail(f"failed to list existing webhooks: {exc}") from exc
+        print(f"ERROR: failed to list existing webhooks: {exc}", file=sys.stderr)
+        raise SystemExit(2) from exc
     for ep in existing:
         ep_url = getattr(ep, "url", None) or (ep.get("url") if isinstance(ep, dict) else None)
         if ep_url == url:
